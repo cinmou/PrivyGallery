@@ -3,6 +3,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct StoredVaultBackupFilesView: View {
+    @AppStorage(AppSettingsKey.backupFilesGuideShown)
+    private var backupFilesGuideShown = false
+    @State private var showingGuideAlert = false
     @State private var files: [StoredVaultBackupFile] = []
     @State private var selectedFileIDs: Set<StoredVaultBackupFile.ID> = []
     @State private var isSelecting = false
@@ -189,6 +192,11 @@ struct StoredVaultBackupFilesView: View {
         } message: {
             Text(String(localized: "这些备份文件只会从本机 App 存储中删除，不会影响媒体库内容。"))
         }
+        .alert(String(localized: "当前备份文件"), isPresented: $showingGuideAlert) {
+            Button(String(localized: "知道了"), role: .cancel) {}
+        } message: {
+            Text(String(localized: "此处存放本机生成的 .vault 备份文件，请及时分享保存到系统“文件”或其他设备。卸载应用或删除唯一空间会一并清除此处文件。"))
+        }
         .alert(String(localized: "操作失败"), isPresented: Binding(
             get: { errorMessage != nil },
             set: { newValue in
@@ -201,7 +209,13 @@ struct StoredVaultBackupFilesView: View {
         } message: {
             Text(errorMessage ?? "")
         }
-        .onAppear(perform: reloadFiles)
+        .onAppear {
+            reloadFiles()
+            if !backupFilesGuideShown {
+                backupFilesGuideShown = true
+                showingGuideAlert = true
+            }
+        }
     }
 
     private var exportActionTitle: String {

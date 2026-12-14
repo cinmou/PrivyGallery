@@ -48,7 +48,11 @@ struct AppInformationView: View {
                 )
                 guideRow(
                     title: String(localized: "双空间无感切换"),
-                    detail: String(localized: "在创建了两个空间之后，您可以通过“设置 -> 隐私与安全 -> 空间管理”选择使用生物识别信息来解锁的是哪一个空间，也可以按照具体的时段来选择解锁的空间")
+                    detail: String(localized: "在创建了两个空间之后，你可以通过“设置 -> 隐私与安全 -> 空间管理”设置生物识别平时进入的空间，并可开启“分时段解锁”按星期与时间段自由指定目标空间。")
+                )
+                guideRow(
+                    title: String(localized: "删除当前空间"),
+                    detail: String(localized: "在“设置 -> 隐私与安全 -> 空间管理”验证当前空间密码后可永久删除当前空间。双空间时剩余空间保留为主要空间；单空间时清空并回到初始设置。")
                 )
                 guideRow(
                     title: String(localized: "胁迫密码"),
@@ -59,12 +63,24 @@ struct AppInformationView: View {
                     detail: String(localized: "切换到后台或多任务界面时，应用会遮挡内容；录屏或投屏期间也会隐藏内容。开启“侦测到截屏后锁定”后，应用会在收到截屏通知时锁定，已经保存的截图不会被撤回。")
                 )
                 guideRow(
+                    title: String(localized: "导入后清理原图"),
+                    detail: String(localized: "在“设置 -> 隐私与安全”开启“导入后删除”后，从系统相册导入完成时会询问是否删除系统相册中的原文件。")
+                )
+                guideRow(
                     title: String(localized: "安全预览模式"),
                     detail: String(localized: "安全预览模式是会员功能。开启后，媒体库首页会出现强加密媒体库，并允许你创建强加密相册。强加密媒体不会显示缩略图，只会以列表方式展示文件名称；点击后会通过独立的内存解密预览链路查看原图或原视频，不会把原始内容临时写回硬盘。普通媒体库不受影响，仍然可以正常显示缩略图、封面并进行预览。")
                 )
                 guideRow(
-                    title: String(localized: "空间备份与迁移"),
-                    detail: String(localized: "你可以通过“设置 -> 备份与恢复”将当前空间整体导出为加密的 .vault 文件。导入备份时，应用会使用当前空间的新密钥重新加密写入，迁移完成后请根据提示重启应用以刷新媒体库。")
+                    title: String(localized: "空间备份与当前备份文件"),
+                    detail: String(localized: "在“设置 -> 备份与恢复”中可将当前空间导出为独立密码加密的 .vault 备份文件，并存入“当前备份文件”；卸载应用或删除唯一空间会一并清除本机备份，请及时分享保存到外部。恢复会将备份内容合并到当前空间。")
+                )
+                guideRow(
+                    title: String(localized: "查找重复项"),
+                    detail: String(localized: "在“设置 -> 查找重复项”中仅在本机比对当前空间的普通照片和视频，支持查找完全重复或近似照片；强加密与回收站内容不参与扫描，清理前可逐组确认保留项。")
+                )
+                guideRow(
+                    title: String(localized: "桌面小组件"),
+                    detail: String(localized: "会员可在“设置 -> 桌面小组件”为每个空间建 1 个相册（最多 9 张照片）。添加到桌面后右键编辑选择相册，点击即可进入对应空间；小组件照片不计入 .vault 备份。")
                 )
             }
 
@@ -94,7 +110,11 @@ struct AppInformationView: View {
                 )
                 guideRow(
                     title: String(localized: "双空间无感切换"),
-                    detail: String(localized: "在创建了两个空间之后，您可以通过“设置 -> 隐私与安全 -> 空间管理”选择使用生物识别信息来解锁的是哪一个空间，也可以按照具体的时段来选择解锁的空间")
+                    detail: String(localized: "在创建了两个空间之后，你可以通过“设置 -> 隐私与安全 -> 空间管理”设置生物识别平时进入的空间，并可开启“分时段解锁”按星期与时间段自由指定目标空间；折叠屏设备上还支持按外屏与内屏分别指定。")
+                )
+                guideRow(
+                    title: String(localized: "删除当前空间"),
+                    detail: String(localized: "在“设置 -> 隐私与安全 -> 空间管理”验证当前空间密码后可永久删除当前空间。双空间时剩余空间保留为主要空间；单空间时清空并回到初始设置。")
                 )
                 guideRow(
                     title: String(localized: "胁迫密码"),
@@ -102,15 +122,39 @@ struct AppInformationView: View {
                 )
                 guideRow(
                     title: String(localized: "屏幕隐私与录屏防窥"),
-                    detail: String(localized: "切换到后台或多任务界面时，应用会遮挡内容；录屏或投屏期间也会隐藏内容。开启“侦测到截屏后锁定”后，应用会在收到截屏通知时锁定，已经保存的截图不会被撤回。")
+                    detail: String(localized: "切换到后台或多任务界面时，应用会遮挡内容；录屏或投屏期间也会隐藏内容。开启“侦测到截屏后锁定”“翻转朝下时锁定”或折叠屏上的“合上屏幕时锁定”后，应用会在对应动作触发时立即锁定；已经保存的截图不会被撤回。")
+                )
+                guideRow(
+                    title: String(localized: "导入后清理原图"),
+                    detail: String(localized: "在“设置 -> 隐私与安全”开启“导入后删除”后，从系统相册导入完成时会询问是否删除系统相册中的原文件。")
                 )
                 guideRow(
                     title: String(localized: "安全预览模式"),
                     detail: String(localized: "安全预览模式是会员功能。开启后，媒体库首页会出现强加密媒体库，并允许你创建强加密相册。强加密媒体不会显示缩略图，只会以列表方式展示文件名称；点击后会通过独立的内存解密预览链路查看原图或原视频，不会把原始内容临时写回硬盘。普通媒体库不受影响，仍然可以正常显示缩略图、封面并进行预览。")
                 )
                 guideRow(
-                    title: String(localized: "空间备份与迁移"),
-                    detail: String(localized: "你可以通过“设置 -> 备份与恢复”将当前空间整体导出为加密的 .vault 文件。导入备份时，应用会使用当前空间的新密钥重新加密写入，迁移完成后请根据提示重启应用以刷新媒体库。")
+                    title: String(localized: "空间备份与当前备份文件"),
+                    detail: String(localized: "在“设置 -> 备份与恢复”中可将当前空间导出为独立密码加密的 .vault 备份文件，并存入“当前备份文件”；卸载应用或删除唯一空间会一并清除本机备份，请及时分享保存到外部。恢复会将备份内容合并到当前空间。")
+                )
+                guideRow(
+                    title: String(localized: "查找重复项"),
+                    detail: String(localized: "在“设置 -> 查找重复项”中仅在本机比对当前空间的普通照片和视频，支持查找完全重复或近似照片；强加密与回收站内容不参与扫描，清理前可逐组确认保留项。")
+                )
+                guideRow(
+                    title: String(localized: "应用内拍摄"),
+                    detail: String(localized: "通过媒体库「+」或相册导入菜单拍照录像，直接加密存入当前空间，不经过系统相册。")
+                )
+                guideRow(
+                    title: String(localized: "桌面小组件"),
+                    detail: String(localized: "会员可在“设置 -> 桌面小组件”为每个空间建 1 个相册（最多 9 张照片）。添加到桌面后长按选择相册，点击即可进入对应空间；未选相册时默认打开相机。小组件照片不计入 .vault 备份。")
+                )
+                guideRow(
+                    title: String(localized: "控制中心快捷进入"),
+                    detail: String(localized: "免费可用。在系统控制中心添加本应用快捷按钮，并在“空间管理 -> 控制中心进入空间”设置目标空间，点击即可快速进入对应空间。")
+                )
+                guideRow(
+                    title: String(localized: "伪装 App 为相机与图标"),
+                    detail: String(localized: "在“设置 -> 应用图标”更换图标：换色经典免费可用，会员图标需会员解锁。开启“伪装 App 为相机”（会员功能）后，图标固定为相机，打开即显示真相机，连点顶部“照片 / 视频” 3 次进入解锁页。")
                 )
             }
 
@@ -118,6 +162,10 @@ struct AppInformationView: View {
                 guideRow(
                     title: String(localized: "照片"),
                     detail: String(localized: "仅在导入照片和视频时需要访问相册权限。应用永远不会将你的媒体上传到任何云端服务器。")
+                )
+                guideRow(
+                    title: String(localized: "相机与麦克风"),
+                    detail: String(localized: "用于拍照和录制有声视频。")
                 )
                 guideRow(
                     title: String(localized: "生物识别"),

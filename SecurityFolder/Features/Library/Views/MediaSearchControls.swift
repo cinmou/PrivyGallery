@@ -62,6 +62,8 @@ struct MediaSearchToolbarStyle: ViewModifier {
 
 struct MediaSearchFieldStyle: ViewModifier {
     @Binding var text: String
+    @Binding var isPresented: Bool
+    let usesExplicitPresentation: Bool
     let placement: SearchFieldPlacement
     let prompt: String
     let focus: FocusState<Bool>.Binding
@@ -69,11 +71,22 @@ struct MediaSearchFieldStyle: ViewModifier {
 
     func body(content: Content) -> some View {
         if isEnabled {
-            content
-                .searchable(text: $text, placement: placement, prompt: prompt)
-                .modifier(MediaSearchToolbarStyle())
-                .searchPresentationToolbarBehavior(.avoidHidingContent)
-                .searchFocused(focus)
+            if usesExplicitPresentation {
+                if isPresented {
+                    content
+                        .searchable(text: $text, isPresented: $isPresented, placement: placement, prompt: prompt)
+                        .searchPresentationToolbarBehavior(.avoidHidingContent)
+                        .searchFocused(focus)
+                } else {
+                    content
+                }
+            } else {
+                content
+                    .searchable(text: $text, placement: placement, prompt: prompt)
+                    .modifier(MediaSearchToolbarStyle())
+                    .searchPresentationToolbarBehavior(.avoidHidingContent)
+                    .searchFocused(focus)
+            }
         } else {
             content
         }

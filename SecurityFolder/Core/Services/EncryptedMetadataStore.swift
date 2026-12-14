@@ -21,8 +21,11 @@ final class EncryptedMetadataStore {
 
     private let fileManager = FileManager.default
     private let cryptoService = VaultCryptoService.shared
+    private let customDocumentsDirectory: URL?
 
-    private init() {}
+    init(documentsDirectory: URL? = nil) {
+        self.customDocumentsDirectory = documentsDirectory
+    }
 
     func loadSnapshot(for space: VaultSpaceKind) throws -> SpaceMetadataSnapshot {
         let manifestURL = manifestURL(for: space)
@@ -36,7 +39,11 @@ final class EncryptedMetadataStore {
 
         let manifestData = try cryptoService.decryptedData(forEncryptedFileAt: manifestURL, space: space)
         let manifest = try JSONDecoder.metadataDecoder.decode(EncryptedMetadataManifest.self, from: manifestData)
-        return try buildSnapshot(from: manifest, for: space)
+        let (snapshot, didRewriteSpacePrefix) = try buildSnapshot(from: manifest, for: space)
+        if didRewriteSpacePrefix {
+            try? saveSnapshot(space: space, albums: snapshot.albums, items: snapshot.items)
+        }
+        return snapshot
     }
 
     func saveSnapshot(space: VaultSpaceKind, albums: [VaultAlbum], items: [VaultItem]) throws {
@@ -88,25 +95,40 @@ final class EncryptedMetadataStore {
         try cryptoService.encryptPlaintextData(manifestData, to: manifestURL(for: space), space: space)
     }
 
-    private func buildSnapshot(from manifest: EncryptedMetadataManifest, for space: VaultSpaceKind) throws -> SpaceMetadataSnapshot {
+    private func buildSnapshot(
+        from manifest: EncryptedMetadataManifest,
+        for space: VaultSpaceKind
+    ) throws -> (snapshot: SpaceMetadataSnapshot, didRewriteSpacePrefix: Bool) {
         guard manifest.version == 1 else {
             throw EncryptedMetadataStoreError.invalidManifest
         }
 
-        let albums = manifest.albums.map {
-            VaultAlbum(
-                id: $0.id,
-                name: $0.name,
-                kind: MediaAlbumKind(rawValue: $0.kindRawValue) ?? .custom,
+        let currentPrefix = space == .spaceA ? "VaultStorage/Space_A/" : "VaultStorage/Space_B/"
+        let otherPrefix = space == .spaceA ? "VaultStorage/Space_B/" : "VaultStorage/Space_A/"
+        var didRewriteSpacePrefix = false
+
+        let albums = manifest.albums.map { record in
+            let normalizedCoverPath = record.coverImageRelativePath.map {
+                normalizeSpacePrefix(
+                    $0,
+                    currentPrefix: currentPrefix,
+                    otherPrefix: otherPrefix,
+                    didRewrite: &didRewriteSpacePrefix
+                )
+            }
+            return VaultAlbum(
+                id: record.id,
+                name: record.name,
+                kind: MediaAlbumKind(rawValue: record.kindRawValue) ?? .custom,
                 space: space,
-                coverItemID: $0.coverItemID,
-                coverImageRelativePath: $0.coverImageRelativePath,
-                coverSymbolName: $0.coverSymbolName,
-                sortOption: AlbumSortOption(rawValue: $0.sortOptionRawValue) ?? .newestFirst,
-                customOrderedItemIDs: $0.customOrderedItemIDs,
-                showsCover: $0.showsCover,
-                libraryOrderIndex: $0.libraryOrderIndex,
-                colorRawValue: $0.colorRawValue
+                coverItemID: record.coverItemID,
+                coverImageRelativePath: normalizedCoverPath,
+                coverSymbolName: record.coverSymbolName,
+                sortOption: AlbumSortOption(rawValue: record.sortOptionRawValue) ?? .newestFirst,
+                customOrderedItemIDs: record.customOrderedItemIDs,
+                showsCover: record.showsCover,
+                libraryOrderIndex: record.libraryOrderIndex,
+                colorRawValue: record.colorRawValue
             )
         }
         var seenAlbumIDs = Set<UUID>()
@@ -114,7 +136,21 @@ final class EncryptedMetadataStore {
         let albumsByID = Dictionary(uniqueAlbums.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
         let items = manifest.items.map { record in
-            VaultItem(
+            let normalizedRelativePath = normalizeSpacePrefix(
+                record.relativePath,
+                currentPrefix: currentPrefix,
+                otherPrefix: otherPrefix,
+                didRewrite: &didRewriteSpacePrefix
+            )
+            let normalizedCompanionPath = record.livePhotoCompanionRelativePath.map {
+                normalizeSpacePrefix(
+                    $0,
+                    currentPrefix: currentPrefix,
+                    otherPrefix: otherPrefix,
+                    didRewrite: &didRewriteSpacePrefix
+                )
+            }
+            return VaultItem(
                 id: record.id,
                 name: record.name,
                 createdAt: record.createdAt,
@@ -127,13 +163,13 @@ final class EncryptedMetadataStore {
                 isInTrash: record.isInTrash,
                 isArchived: record.isArchived,
                 isStrongProtected: record.isStrongProtected,
-                relativePath: record.relativePath,
+                relativePath: normalizedRelativePath,
                 originalFilename: record.originalFilename,
                 contentTypeIdentifier: record.contentTypeIdentifier,
                 locationLatitude: record.locationLatitude,
                 locationLongitude: record.locationLongitude,
                 albums: record.albumIDs.compactMap { albumsByID[$0] },
-                livePhotoCompanionRelativePath: record.livePhotoCompanionRelativePath,
+                livePhotoCompanionRelativePath: normalizedCompanionPath,
                 videoDuration: record.videoDuration,
                 // Items trashed before trashedAt existed fall back to their last update time.
                 trashedAt: record.trashedAt ?? (record.isInTrash ? record.updatedAt : nil)
@@ -147,7 +183,21 @@ final class EncryptedMetadataStore {
             album.items = itemsByAlbumID[album.id]?.map(\.1) ?? []
         }
 
-        return SpaceMetadataSnapshot(albums: normalizedAlbums(uniqueAlbums, for: space), items: items)
+        let snapshot = SpaceMetadataSnapshot(albums: normalizedAlbums(uniqueAlbums, for: space), items: items)
+        return (snapshot, didRewriteSpacePrefix)
+    }
+
+    private func normalizeSpacePrefix(
+        _ path: String,
+        currentPrefix: String,
+        otherPrefix: String,
+        didRewrite: inout Bool
+    ) -> String {
+        guard path.hasPrefix(otherPrefix) else {
+            return path
+        }
+        didRewrite = true
+        return currentPrefix + path.dropFirst(otherPrefix.count)
     }
 
     private func normalizedAlbums(_ albums: [VaultAlbum], for space: VaultSpaceKind) -> [VaultAlbum] {
@@ -174,7 +224,7 @@ final class EncryptedMetadataStore {
     }
 
     private var documentsDirectory: URL {
-        fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        customDocumentsDirectory ?? fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
     }
 
     private func ensureDirectoryExists(_ url: URL) throws {

@@ -94,6 +94,7 @@ final class MediaLibraryViewModel: ObservableObject {
     private let metadataStore: EncryptedMetadataStore
     private let fileStorage: VaultFileStorageService
     private var activeImportTask: Task<Void, Never>?
+    private var reservedCaptureQuotaCount = 0
     private var durationReadAttempts = Set<UUID>()
     private var importedSystemAssetIdentifiersBySummaryID: [UUID: [String]] = [:]
     private var lockObserver: NSObjectProtocol?
@@ -137,6 +138,7 @@ final class MediaLibraryViewModel: ObservableObject {
         activeImportTask = nil
         isImportingMedia = false
         isDraggingVaultItems = false
+        reservedCaptureQuotaCount = 0
         importResultSummary = nil
         importedSystemAssetIdentifiersBySummaryID.removeAll()
         durationReadAttempts.removeAll()
@@ -147,6 +149,7 @@ final class MediaLibraryViewModel: ObservableObject {
         breakModelReferenceCycles(albums: oldAlbums, items: oldItems)
         SystemPhotoImporterSheet.cleanupAllTemporaryDirectories()
         DroppedMediaImportSupport.cleanupAllTemporaryDirectories()
+        VaultCameraCaptureSupport.cleanupAllTemporaryDirectories()
     }
 
     private func breakModelReferenceCycles(albums oldAlbums: [VaultAlbum], items oldItems: [VaultItem]) {
@@ -163,6 +166,9 @@ final class MediaLibraryViewModel: ObservableObject {
     }
 
     var secureFeatureEnabled: Bool {
+        guard SubscriptionManager.shared.currentTier == .fullMember else {
+            return false
+        }
         let defaults = UserDefaults.standard
         if defaults.object(forKey: AppSettingsKey.advancedDataProtectionEnabled) == nil {
             return AppSettingsKey.defaultAdvancedDataProtectionEnabled
@@ -338,6 +344,7 @@ final class MediaLibraryViewModel: ObservableObject {
     }
 
     func createSecureAlbum(named name: String) {
+        guard secureFeatureEnabled else { return }
         createAlbum(named: name, kind: .secureCustom)
     }
 
@@ -628,6 +635,152 @@ final class MediaLibraryViewModel: ObservableObject {
 
     func canImportAdditionalItems(_ requestedCount: Int) -> Bool {
         validateBatchImportCount(requestedCount) && checkImportQuota(requestedCount: requestedCount)
+    }
+
+    func presentMembershipUpsell() {
+        isMembershipUpsellPresented = true
+        lastErrorMessage = nil
+    }
+
+    /// 供内置连拍相机在按下快门前原子预占免费版配额，避免高速连拍突破限额。
+    func reserveCaptureQuotaSlot() -> Bool {
+        guard canShowRealData else { return false }
+        if SubscriptionManager.shared.currentTier == .fullMember {
+            return true
+        }
+        let sharedState = SharedImportStore.shared.appState
+        let currentCount: Int
+        switch space {
+        case .spaceA:
+            currentCount = items.count + sharedState.spaceBCount
+        case .spaceB:
+            currentCount = sharedState.spaceACount + items.count
+        }
+        guard currentCount + reservedCaptureQuotaCount < SharedImportConstants.freeMediaLimit else {
+            return false
+        }
+        reservedCaptureQuotaCount += 1
+        return true
+    }
+
+    func releaseReservedCaptureQuotaSlot() {
+        reservedCaptureQuotaCount = max(0, reservedCaptureQuotaCount - 1)
+    }
+
+    func importCapturedPhoto(
+        data: Data,
+        fileExtension: String,
+        capturedAt: Date,
+        directlyInto albumID: UUID?,
+        consumingReservedQuota: Bool
+    ) async -> Bool {
+        defer {
+            if consumingReservedQuota {
+                releaseReservedCaptureQuotaSlot()
+            }
+        }
+        guard canShowRealData else { return false }
+
+        let targetSpace = space
+        let storage = fileStorage
+        let displayName = VaultCameraCaptureSupport.captureDisplayName(prefix: "IMG", date: capturedAt)
+        do {
+            let storedFile = try await Task.detached(priority: .userInitiated) {
+                try storage.importCapturedPhotoData(
+                    data,
+                    fileExtension: fileExtension,
+                    displayName: displayName,
+                    capturedAt: capturedAt,
+                    space: targetSpace
+                )
+            }.value
+            return commitCapturedMedia(storedFile, directlyInto: albumID, fallbackCapturedAt: capturedAt)
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func importCapturedVideo(
+        at sourceURL: URL,
+        capturedAt: Date,
+        directlyInto albumID: UUID?,
+        consumingReservedQuota: Bool
+    ) async -> Bool {
+        defer {
+            VaultCameraCaptureSupport.cleanupTemporaryFile(sourceURL)
+            if consumingReservedQuota {
+                releaseReservedCaptureQuotaSlot()
+            }
+        }
+        guard canShowRealData else { return false }
+
+        let targetSpace = space
+        let storage = fileStorage
+        let displayName = VaultCameraCaptureSupport.captureDisplayName(prefix: "VID", date: capturedAt)
+        do {
+            let storedFile = try await Task.detached(priority: .userInitiated) {
+                try await storage.importCapturedVideoFile(
+                    from: sourceURL,
+                    displayName: displayName,
+                    capturedAt: capturedAt,
+                    space: targetSpace
+                )
+            }.value
+            return commitCapturedMedia(storedFile, directlyInto: albumID, fallbackCapturedAt: capturedAt)
+        } catch {
+            lastErrorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    private func commitCapturedMedia(
+        _ storedFile: StoredMediaFile,
+        directlyInto albumID: UUID?,
+        fallbackCapturedAt: Date
+    ) -> Bool {
+        guard canShowRealData,
+              VaultCryptoService.shared.temporaryExportGeneration(for: space) != nil else {
+            try? fileStorage.removeFile(relativePath: storedFile.relativePath)
+            return false
+        }
+
+        let resolvedAlbumID = albumID ?? albums.first(where: { $0.kind == .allPhotos })?.id
+        let importIntoStrongProtection = resolvedAlbumID.flatMap { album(for: $0)?.kind.isSecure } == true
+        let item = VaultItem(
+            name: availableItemName(for: storedFile.displayName),
+            createdAt: .now,
+            importedAt: .now,
+            lastExportedAt: nil,
+            originalCapturedAt: storedFile.originalCapturedAt ?? fallbackCapturedAt,
+            mediaKind: storedFile.mediaKind,
+            space: space,
+            relativePath: storedFile.relativePath,
+            originalFilename: storedFile.originalFilename,
+            contentTypeIdentifier: storedFile.contentTypeIdentifier,
+            locationLatitude: nil,
+            locationLongitude: nil,
+            videoDuration: storedFile.videoDuration
+        )
+
+        if let resolvedAlbumID, let targetAlbum = userAlbum(for: resolvedAlbumID) {
+            item.albums.append(targetAlbum)
+        }
+        if importIntoStrongProtection {
+            enableStrongProtection(for: item)
+        }
+
+        items.append(item)
+        do {
+            try persistCurrentState()
+            refresh()
+            return true
+        } catch {
+            items.removeAll { $0.id == item.id }
+            try? fileStorage.removeFile(relativePath: storedFile.relativePath)
+            lastErrorMessage = error.localizedDescription
+            return false
+        }
     }
 
     func cancelImport() {
@@ -1223,7 +1376,7 @@ final class MediaLibraryViewModel: ObservableObject {
     }
 
     func enableStrongProtection(itemIDs: Set<UUID>) {
-        guard !itemIDs.isEmpty else { return }
+        guard secureFeatureEnabled, !itemIDs.isEmpty else { return }
         for item in items where itemIDs.contains(item.id) {
             enableStrongProtection(for: item)
             item.updatedAt = .now

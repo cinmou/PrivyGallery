@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// 设置首页的“偏好设置”分组。
 /// 只负责界面呈现和交互转发，不承载导入导出或密码验证之类的业务状态。
@@ -12,6 +13,10 @@ struct SettingsPreferencesSectionView: View {
     let autoLockTimeoutOptions: [Int]
     let autoLockFooterText: String
     let autoLockTitle: (Int) -> String
+    #if !targetEnvironment(macCatalyst)
+    let currentAppIconTitle: String
+    let onOpenAppIconSettings: () -> Void
+    #endif
 
     var body: some View {
         Group {
@@ -64,6 +69,27 @@ struct SettingsPreferencesSectionView: View {
                 }
             }
 
+            if UIApplication.shared.supportsAlternateIcons {
+                Button(action: onOpenAppIconSettings) {
+                    HStack(spacing: 12) {
+                        Text(String(localized: "应用图标"))
+                            .foregroundStyle(.primary)
+
+                        Spacer()
+
+                        Text(currentAppIconTitle)
+                            .foregroundStyle(.secondary)
+
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+
             Picker(String(localized: "回收站文件保留"), selection: $trashRetentionDays) {
                 ForEach(trashRetentionOptions, id: \.self) { days in
                     Text(String.localizedStringWithFormat(String(localized: "%lld 天"), Int64(days))).tag(days)
@@ -87,12 +113,40 @@ struct SettingsPreferencesSectionView: View {
 struct SettingsPrivacySectionView: View {
     @AppStorage(AppSettingsKey.hideContentDuringCapture)
     private var hideContentDuringCapture = AppSettingsKey.defaultHideContentDuringCapture
+    #if !targetEnvironment(macCatalyst)
+    @AppStorage(AppSettingsKey.lockOnFlipFaceDownEnabled)
+    private var lockOnFlipFaceDownEnabled = AppSettingsKey.defaultLockOnFlipFaceDownEnabled
+    @AppStorage(AppSettingsKey.lockOnDuoFoldEnabled)
+    private var lockOnDuoFoldEnabled = AppSettingsKey.defaultLockOnDuoFoldEnabled
+    @AppStorage(AppSettingsKey.cameraDisguiseEnabled)
+    private var cameraDisguiseEnabled = AppSettingsKey.defaultCameraDisguiseEnabled
+    @State private var showingCameraDisguiseAlert = false
+    #endif
+    var hasDeviceHinge: Bool = false
     @Binding var lockAfterScreenshotEnabled: Bool
     @Binding var deleteImportedSystemAssetsAfterImport: Bool
     let advancedProtectionBinding: Binding<Bool>
     let advancedProtectionEnabled: Bool
     let canUseAdvancedProtection: Bool
     let advancedProtectionFooterText: String
+
+    #if !targetEnvironment(macCatalyst)
+    private var cameraDisguiseBinding: Binding<Bool> {
+        Binding(
+            get: { canUseAdvancedProtection && cameraDisguiseEnabled && UIApplication.shared.supportsAlternateIcons },
+            set: { newValue in
+                if newValue {
+                    guard canUseAdvancedProtection else { return }
+                    showingCameraDisguiseAlert = true
+                } else {
+                    Task {
+                        _ = await AppIconCoordinator.setCameraDisguiseEnabled(false)
+                    }
+                }
+            }
+        )
+    }
+    #endif
 
     var body: some View {
         Group {
@@ -113,7 +167,7 @@ struct SettingsPrivacySectionView: View {
                 } label: {
                     HStack {
                         Text(String(localized: "安全预览模式"))
-                            .foregroundStyle(.primary)
+                            .foregroundStyle(.secondary)
                         Spacer()
                         Toggle("", isOn: .constant(advancedProtectionEnabled))
                             .labelsHidden()
@@ -128,8 +182,35 @@ struct SettingsPrivacySectionView: View {
         #else
         Section {
             Toggle(String(localized: "侦测到截屏后锁定"), isOn: $lockAfterScreenshotEnabled)
+            Toggle(String(localized: "翻转朝下时锁定"), isOn: $lockOnFlipFaceDownEnabled)
+            if hasDeviceHinge {
+                Toggle(String(localized: "合上屏幕时锁定"), isOn: $lockOnDuoFoldEnabled)
+            }
             Toggle(String(localized: "录屏或投屏时隐藏内容"), isOn: $hideContentDuringCapture)
+        }
+        .toggleStyle(.switch)
+
+        Section {
             Toggle(String(localized: "导入后删除"), isOn: $deleteImportedSystemAssetsAfterImport)
+            if UIApplication.shared.supportsAlternateIcons {
+                if canUseAdvancedProtection {
+                    Toggle(String(localized: "伪装 App 为相机"), isOn: cameraDisguiseBinding)
+                } else {
+                    NavigationLink {
+                        MembershipCenterView()
+                    } label: {
+                        HStack {
+                            Text(String(localized: "伪装 App 为相机"))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                            Toggle("", isOn: .constant(false))
+                                .labelsHidden()
+                                .disabled(true)
+                        }
+                    }
+                    .navigationLinkIndicatorVisibility(.hidden)
+                }
+            }
 
             if canUseAdvancedProtection {
                 Toggle(String(localized: "安全预览模式"), isOn: advancedProtectionBinding)
@@ -139,6 +220,7 @@ struct SettingsPrivacySectionView: View {
                 } label: {
                     HStack {
                         Text(String(localized: "安全预览模式"))
+                            .foregroundStyle(.secondary)
                         Spacer()
                         Toggle("", isOn: .constant(advancedProtectionEnabled))
                             .labelsHidden()
@@ -149,6 +231,17 @@ struct SettingsPrivacySectionView: View {
             }
         }
         .toggleStyle(.switch)
+        .alert(String(localized: "伪装 App 为相机？"), isPresented: $showingCameraDisguiseAlert) {
+            Button(String(localized: "取消"), role: .cancel) {}
+            Button(String(localized: "开启")) {
+                guard canUseAdvancedProtection else { return }
+                Task {
+                    _ = await AppIconCoordinator.setCameraDisguiseEnabled(true)
+                }
+            }
+        } message: {
+            Text(String(localized: "图标将固定为相机，打开应用时默认显示相机。连点顶部“照片 / 视频” 3 次进入解锁页。"))
+        }
         #endif
         }
     }

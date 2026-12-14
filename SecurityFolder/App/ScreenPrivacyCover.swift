@@ -5,16 +5,39 @@ import UIKit
 /// A scene-scoped window covers UIKit presentations as well as the SwiftUI root.
 /// It never becomes key, so showing it cannot interrupt Face ID or keyboard focus.
 struct ScreenPrivacyCover: UIViewRepresentable {
-    let session: AppSessionViewModel
+    @ObservedObject var session: AppSessionViewModel
     @AppStorage(AppSettingsKey.hideContentDuringCapture)
     private var hideContentDuringCapture = AppSettingsKey.defaultHideContentDuringCapture
+    #if !targetEnvironment(macCatalyst)
+    @AppStorage(AppSettingsKey.cameraDisguiseEnabled)
+    private var cameraDisguiseEnabled = AppSettingsKey.defaultCameraDisguiseEnabled
+    #else
+    private let cameraDisguiseEnabled = false
+    #endif
+
+    private var forceCameraDisguiseForCurrentLock: Bool {
+        #if targetEnvironment(macCatalyst)
+        return false
+        #else
+        return session.forceCameraDisguiseForCurrentLock
+        #endif
+    }
 
     func makeUIView(context: Context) -> PrivacyWindowAnchor {
-        PrivacyWindowAnchor(session: session, hideContentDuringCapture: hideContentDuringCapture)
+        PrivacyWindowAnchor(
+            session: session,
+            hideContentDuringCapture: hideContentDuringCapture,
+            cameraDisguiseEnabled: cameraDisguiseEnabled,
+            forceCameraDisguiseForCurrentLock: forceCameraDisguiseForCurrentLock
+        )
     }
 
     func updateUIView(_ uiView: PrivacyWindowAnchor, context: Context) {
-        uiView.setCaptureProtection(hideContentDuringCapture)
+        uiView.updateConfiguration(
+            hideContentDuringCapture: hideContentDuringCapture,
+            cameraDisguiseEnabled: cameraDisguiseEnabled,
+            forceCameraDisguiseForCurrentLock: forceCameraDisguiseForCurrentLock
+        )
     }
 
     static func dismantleUIView(_ uiView: PrivacyWindowAnchor, coordinator: ()) {
@@ -29,10 +52,19 @@ final class PrivacyWindowAnchor: UIView {
     private var observers: [NSObjectProtocol] = []
     private var isSceneActive = false
     private var hideContentDuringCapture: Bool
+    private var cameraDisguiseEnabled: Bool
+    private var forceCameraDisguiseForCurrentLock: Bool
 
-    init(session: AppSessionViewModel, hideContentDuringCapture: Bool) {
+    init(
+        session: AppSessionViewModel,
+        hideContentDuringCapture: Bool,
+        cameraDisguiseEnabled: Bool,
+        forceCameraDisguiseForCurrentLock: Bool
+    ) {
         self.session = session
         self.hideContentDuringCapture = hideContentDuringCapture
+        self.cameraDisguiseEnabled = cameraDisguiseEnabled
+        self.forceCameraDisguiseForCurrentLock = forceCameraDisguiseForCurrentLock
         super.init(frame: .zero)
         isUserInteractionEnabled = false
     }
@@ -64,16 +96,25 @@ final class PrivacyWindowAnchor: UIView {
         observe(UIScene.willDeactivateNotification) { anchor in
             // A biometric prompt can deactivate the scene while the lock screen is visible.
             if anchor.session.isAuthenticating && !anchor.session.isUnlocked { return }
+            #if !targetEnvironment(macCatalyst)
+            if AppIconCoordinator.isPresentingSystemIconAlert { return }
+            #endif
             anchor.isSceneActive = false
             anchor.updateCover()
             anchor.session.handleScenePhaseChange(isActive: false)
         }
         observe(UIScene.didEnterBackgroundNotification) { anchor in
+            #if !targetEnvironment(macCatalyst)
+            AppIconCoordinator.clearSystemIconAlertFlag()
+            #endif
             anchor.isSceneActive = false
             anchor.updateCover()
             anchor.session.handleDidEnterBackground()
         }
         observe(UIScene.didActivateNotification) { anchor in
+            #if !targetEnvironment(macCatalyst)
+            AppIconCoordinator.handleSceneDidActivate()
+            #endif
             anchor.isSceneActive = true
             anchor.session.handleScenePhaseChange(isActive: true)
             anchor.updateCover()
@@ -101,8 +142,14 @@ final class PrivacyWindowAnchor: UIView {
         })
     }
 
-    func setCaptureProtection(_ enabled: Bool) {
-        hideContentDuringCapture = enabled
+    func updateConfiguration(
+        hideContentDuringCapture: Bool,
+        cameraDisguiseEnabled: Bool,
+        forceCameraDisguiseForCurrentLock: Bool
+    ) {
+        self.hideContentDuringCapture = hideContentDuringCapture
+        self.cameraDisguiseEnabled = cameraDisguiseEnabled
+        self.forceCameraDisguiseForCurrentLock = forceCameraDisguiseForCurrentLock
         updateCover()
         #if targetEnvironment(macCatalyst)
         updateMacWindowSharingType()
@@ -117,6 +164,16 @@ final class PrivacyWindowAnchor: UIView {
             coverWindow = nil
             return
         }
+        let useCameraDisguiseCover = (cameraDisguiseEnabled || forceCameraDisguiseForCurrentLock || session.forceCameraDisguiseForCurrentLock) && !isCaptured
+        let coverContent = PrivacyCoverContent(
+            isCaptured: isCaptured,
+            isCameraDisguise: useCameraDisguiseCover
+        )
+        let coverBackground: UIColor = useCameraDisguiseCover ? .black : .systemBackground
+        let coverStyle: UIUserInterfaceStyle = useCameraDisguiseCover
+            ? .dark
+            : (window?.traitCollection.userInterfaceStyle ?? .unspecified)
+
         // 零延迟立即遮罩，避免录屏或切出瞬间出现淡入暴露窗口。
         UIView.performWithoutAnimation {
             CATransaction.begin()
@@ -126,12 +183,17 @@ final class PrivacyWindowAnchor: UIView {
             if coverWindow == nil {
                 let cover = UIWindow(windowScene: scene)
                 cover.windowLevel = .alert + 1
-                cover.overrideUserInterfaceStyle = window?.traitCollection.userInterfaceStyle ?? .unspecified
-                cover.backgroundColor = .systemBackground
-                cover.rootViewController = UIHostingController(rootView: PrivacyCoverContent(isCaptured: isCaptured))
+                cover.overrideUserInterfaceStyle = coverStyle
+                cover.backgroundColor = coverBackground
+                let host = UIHostingController(rootView: coverContent)
+                host.view.backgroundColor = coverBackground
+                cover.rootViewController = host
                 coverWindow = cover
             } else if let host = coverWindow?.rootViewController as? UIHostingController<PrivacyCoverContent> {
-                host.rootView = PrivacyCoverContent(isCaptured: isCaptured)
+                coverWindow?.overrideUserInterfaceStyle = coverStyle
+                coverWindow?.backgroundColor = coverBackground
+                host.view.backgroundColor = coverBackground
+                host.rootView = coverContent
             }
             coverWindow?.layer.removeAllAnimations()
             coverWindow?.isHidden = false
@@ -175,23 +237,33 @@ final class PrivacyWindowAnchor: UIView {
 
 private struct PrivacyCoverContent: View {
     let isCaptured: Bool
+    let isCameraDisguise: Bool
 
     var body: some View {
-        ZStack {
-            Color(uiColor: .systemBackground).ignoresSafeArea()
-            VStack(spacing: 12) {
-                Image(systemName: isCaptured ? "record.circle" : "lock.fill")
-                    .font(.system(size: 28, weight: .semibold))
-                Text(isCaptured ? String(localized: "已隐藏内容") : String(localized: "已锁定"))
-                    .font(.headline)
-                if isCaptured {
-                    Text(String(localized: "检测到录屏或投屏，已隐藏应用内容。"))
-                        .font(.footnote)
-                }
+        if isCameraDisguise && !isCaptured {
+            ZStack {
+                Color.black.ignoresSafeArea()
+                Image(systemName: "camera.fill")
+                    .font(.system(size: 32, weight: .regular))
+                    .foregroundStyle(Color(white: 0.45))
             }
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding(24)
+        } else {
+            ZStack {
+                Color(uiColor: .systemBackground).ignoresSafeArea()
+                VStack(spacing: 12) {
+                    Image(systemName: isCaptured ? "record.circle" : "lock.fill")
+                        .font(.system(size: 28, weight: .semibold))
+                    Text(isCaptured ? String(localized: "已隐藏内容") : String(localized: "已锁定"))
+                        .font(.headline)
+                    if isCaptured {
+                        Text(String(localized: "检测到录屏或投屏，已隐藏应用内容。"))
+                            .font(.footnote)
+                    }
+                }
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .padding(24)
+            }
         }
     }
 }

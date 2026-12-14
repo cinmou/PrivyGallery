@@ -3,6 +3,11 @@ import Combine
 import LocalAuthentication
 import OSLog
 
+enum DuoHingePosture: Equatable {
+    case closed
+    case open
+}
+
 @MainActor
 final class AppSessionViewModel: ObservableObject {
     @Published var activeSpace: VaultSpaceKind?
@@ -10,6 +15,13 @@ final class AppSessionViewModel: ObservableObject {
     @Published private(set) var isSceneActive = false
     @Published private(set) var isAuthenticating = false
     @Published private(set) var pendingUnlockMessage: String?
+    @Published private(set) var pendingQuickEntryMembershipUpsell = false
+    @Published private(set) var quickEntryTriggerID = UUID()
+    @Published private(set) var bypassCameraDisguiseForCurrentUnlock = false
+    @Published private(set) var forceCameraDisguiseForCurrentLock = false
+    @Published private(set) var cameFromCameraDisguise = false
+    @Published private(set) var hasDeviceHinge = false
+    @Published private(set) var duoHingePosture: DuoHingePosture?
 
     private let lockService = AppLockService()
     private var authenticationID: UUID?
@@ -18,6 +30,12 @@ final class AppSessionViewModel: ObservableObject {
     private var hasEnteredBackground = false
     private let logger = Logger(subsystem: "com.cinmouice.SecurityFolder", category: "AppLock")
     private var autoLockTimer: AnyCancellable?
+    nonisolated(unsafe) private var autoLockSuspensionObserver: NSObjectProtocol?
+    nonisolated(unsafe) private var quickEntryObserver: NSObjectProtocol?
+    private var autoLockSuspensionTokens: Set<UUID> = []
+    private var flipLockSuppressionTokens: Set<UUID> = []
+    private var wasDeviceFaceDown = false
+    private var pendingQuickEntry: ResolvedQuickEntry?
     private var lastInteractionUptime = ProcessInfo.processInfo.systemUptime
     private var shouldAutomaticallyAttemptBiometricUnlock = true
     private var consecutiveBiometricFailureCount = 0
@@ -25,6 +43,14 @@ final class AppSessionViewModel: ObservableObject {
 
     var isUnlocked: Bool {
         activeSpace != nil
+    }
+
+    var isDuoInnerDisplayActive: Bool {
+        duoHingePosture == .open
+    }
+
+    var isFlipLockSuppressed: Bool {
+        !flipLockSuppressionTokens.isEmpty
     }
 
     var canUseBiometrics: Bool {
@@ -84,6 +110,40 @@ final class AppSessionViewModel: ObservableObject {
     init() {
         cachedBiometricCapability = lockService.biometricCapability
         syncSharedImportAppState()
+        autoLockSuspensionObserver = NotificationCenter.default.addObserver(
+            forName: .vaultAutoLockSuspensionDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let token = notification.userInfo?["token"] as? UUID,
+                  let suspended = notification.userInfo?["suspended"] as? Bool else {
+                return
+            }
+            MainActor.assumeIsolated {
+                self?.setAutoLockSuspended(suspended, token: token)
+            }
+        }
+        quickEntryObserver = NotificationCenter.default.addObserver(
+            forName: .vaultDidReceiveQuickEntry,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let trigger = QuickEntrySharedHandoff.parseTrigger(from: notification.userInfo) else {
+                return
+            }
+            MainActor.assumeIsolated {
+                self?.handleQuickEntry(trigger: trigger)
+            }
+        }
+    }
+
+    deinit {
+        if let autoLockSuspensionObserver {
+            NotificationCenter.default.removeObserver(autoLockSuspensionObserver)
+        }
+        if let quickEntryObserver {
+            NotificationCenter.default.removeObserver(quickEntryObserver)
+        }
     }
 
     func refreshBiometricCapability() {
@@ -144,7 +204,15 @@ final class AppSessionViewModel: ObservableObject {
         isAuthenticating = true
         shouldAutomaticallyAttemptBiometricUnlock = false
         logger.debug("Biometric unlock started")
-        let result = await lockService.biometricKey(context: context)
+        let overrideSpace = pendingQuickEntry?.targetSpace
+        let useNeutralPrompt = pendingQuickEntry != nil
+        let result = await lockService.biometricKey(
+            context: context,
+            overrideSpace: overrideSpace,
+            useNeutralPrompt: useNeutralPrompt,
+            isInnerDisplay: isDuoInnerDisplayActive,
+            supportsDisplaySplit: hasDeviceHinge
+        )
         // A background event, screenshot lock or passcode unlock invalidates this request.
         // Never install key material returned by a stale authentication.
         guard authenticationID == id, !hasEnteredBackground else {
@@ -208,6 +276,10 @@ final class AppSessionViewModel: ObservableObject {
 
     private func applyUnlockResult(_ result: UnlockAttemptResult) -> UnlockAttemptResult {
         if case let .success(space) = result {
+            pendingQuickEntry = nil
+            forceCameraDisguiseForCurrentLock = false
+            cameFromCameraDisguise = false
+            bypassCameraDisguiseForCurrentUnlock = false
             activeSpace = space
             selectedTab = .media
             syncSharedImportAppState()
@@ -295,6 +367,48 @@ final class AppSessionViewModel: ObservableObject {
         objectWillChange.send()
     }
 
+    func deleteSpace(
+        _ space: VaultSpaceKind,
+        verifyingPasscode passcode: String
+    ) async -> SpaceDeletionResult {
+        let result = lockService.deleteSpace(space, verifyingPasscode: passcode)
+        switch result {
+        case .failure:
+            return result
+        case .deletedRemainingSpace:
+            lock(allowAutomaticBiometricRetry: false)
+            syncSharedImportAppState()
+            objectWillChange.send()
+            return result
+        case .resetToOnboarding:
+            #if !targetEnvironment(macCatalyst)
+            if UserDefaults.standard.bool(forKey: AppSettingsKey.cameraDisguiseEnabled) {
+                await AppIconCoordinator.setCameraDisguiseEnabled(false)
+            }
+            #endif
+            cancelAuthentication()
+            autoLockTimer?.cancel()
+            autoLockTimer = nil
+            autoLockSuspensionTokens.removeAll()
+            flipLockSuppressionTokens.removeAll()
+            wasDeviceFaceDown = false
+            activeSpace = nil
+            selectedTab = .media
+            pendingQuickEntry = nil
+            pendingQuickEntryMembershipUpsell = false
+            bypassCameraDisguiseForCurrentUnlock = false
+            forceCameraDisguiseForCurrentLock = false
+            cameFromCameraDisguise = false
+            shouldAutomaticallyAttemptBiometricUnlock = false
+            consecutiveBiometricFailureCount = 0
+            pendingUnlockMessage = nil
+            syncSharedImportAppState()
+            NotificationCenter.default.post(name: .vaultDidLock, object: self)
+            objectWillChange.send()
+            return result
+        }
+    }
+
     func lock(withMessage message: String? = nil) {
         lock(withMessage: message, allowAutomaticBiometricRetry: false)
     }
@@ -303,12 +417,43 @@ final class AppSessionViewModel: ObservableObject {
         cancelAuthentication()
         autoLockTimer?.cancel()
         autoLockTimer = nil
+        autoLockSuspensionTokens.removeAll()
+        flipLockSuppressionTokens.removeAll()
+        wasDeviceFaceDown = false
+        pendingQuickEntry = nil
+        pendingQuickEntryMembershipUpsell = false
+        bypassCameraDisguiseForCurrentUnlock = false
+        forceCameraDisguiseForCurrentLock = false
+        cameFromCameraDisguise = false
         lockService.lock()
         activeSpace = nil
         selectedTab = .media
         pendingUnlockMessage = message
         shouldAutomaticallyAttemptBiometricUnlock = allowAutomaticBiometricRetry && !requiresPasscodeAfterBiometricFailures
         NotificationCenter.default.post(name: .vaultDidLock, object: self)
+    }
+
+    /// 从伪装相机暗门切入锁定解锁界面，保留顺滑自动生物识别。
+    func revealLockScreenFromDisguise() {
+        guard !isUnlocked else { return }
+        cameFromCameraDisguise = true
+        forceCameraDisguiseForCurrentLock = false
+        bypassCameraDisguiseForCurrentUnlock = true
+        shouldAutomaticallyAttemptBiometricUnlock = !requiresPasscodeAfterBiometricFailures
+        quickEntryTriggerID = UUID()
+    }
+
+    /// 从锁定解锁界面一键退回伪装相机。
+    func returnToCameraDisguise() {
+        guard !isUnlocked else { return }
+        cancelAuthentication()
+        pendingQuickEntry = nil
+        shouldAutomaticallyAttemptBiometricUnlock = false
+        bypassCameraDisguiseForCurrentUnlock = false
+        if cameFromCameraDisguise {
+            forceCameraDisguiseForCurrentLock = true
+        }
+        cameFromCameraDisguise = false
     }
 
     func handleDidEnterBackground() {
@@ -325,13 +470,184 @@ final class AppSessionViewModel: ObservableObject {
         if isActive {
             hasEnteredBackground = false
             refreshBiometricCapability()
+            if let pendingTrigger = QuickEntrySharedHandoff.consumePendingLaunchIfFresh() {
+                handleQuickEntry(trigger: pendingTrigger)
+            }
         }
         logger.debug("Scene active: \(isActive)")
+    }
+
+    func handleQuickEntry(url: URL) {
+        guard let trigger = QuickEntrySharedHandoff.parseTrigger(from: url) else { return }
+        handleQuickEntry(trigger: trigger)
+    }
+
+    func handleQuickEntry(trigger: QuickEntryTrigger, defaults: UserDefaults = .standard) {
+        guard !shouldRunPrimaryOnboarding else { return }
+        // Clear any pending App Group handoff so active phase won't double-process the same launch.
+        _ = QuickEntrySharedHandoff.consumePendingLaunchIfFresh()
+
+        if trigger != .controlCenter && SubscriptionManager.shared.currentTier != .fullMember {
+            // 非会员触发桌面小组件快捷入口：绝不切换或泄露第二空间。
+            // 未解锁时保持常规默认空间解锁，解锁后自动弹出会员中心；已解锁时直接弹出会员中心。
+            pendingQuickEntry = nil
+            pendingQuickEntryMembershipUpsell = true
+            forceCameraDisguiseForCurrentLock = false
+            cameFromCameraDisguise = false
+            bypassCameraDisguiseForCurrentUnlock = true
+            if isUnlocked {
+                registerInteraction()
+            } else {
+                shouldAutomaticallyAttemptBiometricUnlock = !requiresPasscodeAfterBiometricFailures
+                quickEntryTriggerID = UUID()
+            }
+            return
+        }
+
+        pendingQuickEntryMembershipUpsell = false
+
+        #if !targetEnvironment(macCatalyst)
+        if trigger == .disguiseCamera {
+            if isUnlocked {
+                lock(allowAutomaticBiometricRetry: false)
+            } else {
+                cancelAuthentication()
+                pendingQuickEntry = nil
+            }
+            shouldAutomaticallyAttemptBiometricUnlock = false
+            bypassCameraDisguiseForCurrentUnlock = false
+            cameFromCameraDisguise = false
+            forceCameraDisguiseForCurrentLock = true
+            return
+        }
+        #endif
+
+        let resolved = QuickEntrySettingsStore.resolve(
+            trigger: trigger,
+            isSpaceBConfigured: isPasscodeConfigured(for: .spaceB),
+            isInnerDisplay: isDuoInnerDisplayActive,
+            supportsDisplaySplit: hasDeviceHinge,
+            defaults: defaults
+        )
+
+        if let currentSpace = activeSpace {
+            if currentSpace == resolved.targetSpace {
+                forceCameraDisguiseForCurrentLock = false
+                cameFromCameraDisguise = false
+                bypassCameraDisguiseForCurrentUnlock = true
+                selectedTab = .media
+                registerInteraction()
+                return
+            }
+
+            // Switching directly to another space via widget/control locks the current space first
+            // to guarantee strict key isolation, then triggers neutral biometric unlock for the target space.
+            lock(allowAutomaticBiometricRetry: true)
+        }
+
+        if isAuthenticating, pendingQuickEntry?.targetSpace != resolved.targetSpace {
+            cancelAuthentication()
+        }
+        forceCameraDisguiseForCurrentLock = false
+        cameFromCameraDisguise = false
+        bypassCameraDisguiseForCurrentUnlock = true
+        pendingQuickEntry = resolved
+        shouldAutomaticallyAttemptBiometricUnlock = !requiresPasscodeAfterBiometricFailures
+        quickEntryTriggerID = UUID()
+    }
+
+    func consumePendingQuickEntryMembershipUpsell() -> Bool {
+        guard pendingQuickEntryMembershipUpsell else { return false }
+        pendingQuickEntryMembershipUpsell = false
+        return true
+    }
+
+    var pendingQuickEntryTargetSpaceForTesting: VaultSpaceKind? {
+        pendingQuickEntry?.targetSpace
     }
 
     func registerInteraction() {
         guard isUnlocked else { return }
         lastInteractionUptime = ProcessInfo.processInfo.systemUptime
+    }
+
+    func setAutoLockSuspended(_ suspended: Bool, token: UUID) {
+        if suspended {
+            guard isUnlocked else { return }
+            autoLockSuspensionTokens.insert(token)
+        } else {
+            autoLockSuspensionTokens.remove(token)
+            registerInteraction()
+        }
+    }
+
+    var isAutoLockSuspended: Bool {
+        !autoLockSuspensionTokens.isEmpty
+    }
+
+    func setFlipLockSuppressed(_ suppressed: Bool, token: UUID) {
+        if suppressed {
+            guard isUnlocked else { return }
+            flipLockSuppressionTokens.insert(token)
+        } else {
+            flipLockSuppressionTokens.remove(token)
+        }
+    }
+
+    func syncDeviceFaceDownBaseline(isFaceDown: Bool) {
+        wasDeviceFaceDown = isFaceDown
+    }
+
+    func handleDeviceFaceDownStateChanged(
+        isFaceDown: Bool,
+        defaults: UserDefaults = .standard
+    ) {
+        let wasFaceDown = wasDeviceFaceDown
+        wasDeviceFaceDown = isFaceDown
+
+        guard !wasFaceDown,
+              isFaceDown,
+              isSceneActive,
+              isUnlocked,
+              !isFlipLockSuppressed,
+              defaults.bool(forKey: AppSettingsKey.lockOnFlipFaceDownEnabled) else {
+            return
+        }
+
+        lock(allowAutomaticBiometricRetry: false)
+    }
+
+    func handleDeviceHingeUpdate(
+        posture: DuoHingePosture?,
+        defaults: UserDefaults = .standard
+    ) {
+        // 全屏弹窗切换视图层级时系统可能短暂回报 nil，不应清除铰链能力或误判合屏。
+        guard let posture else { return }
+        let previousPosture = duoHingePosture
+        if !hasDeviceHinge {
+            hasDeviceHinge = true
+        }
+        duoHingePosture = posture
+
+        if previousPosture == .open,
+           posture == .closed,
+           isUnlocked,
+           defaults.bool(forKey: AppSettingsKey.lockOnDuoFoldEnabled) {
+            lock(allowAutomaticBiometricRetry: false)
+            return
+        }
+
+        // 在锁屏页正在等待 Touch ID 时切换内外屏，且开启了内外屏区分，则取消旧请求并按新屏幕重新发起。
+        if !isUnlocked,
+           isAuthenticating,
+           pendingQuickEntry == nil,
+           let previousPosture,
+           previousPosture != posture,
+           BiometricUnlockSettings.load(from: defaults).splitByDisplay {
+            cancelAuthentication()
+            shouldAutomaticallyAttemptBiometricUnlock = !requiresPasscodeAfterBiometricFailures
+            quickEntryTriggerID = UUID()
+        }
     }
 
     func consumePendingUnlockMessage() -> String? {
@@ -354,6 +670,13 @@ final class AppSessionViewModel: ObservableObject {
         cancelAuthentication()
         lockService.wipeAllSecurityStateForTesting()
         activeSpace = nil
+        flipLockSuppressionTokens.removeAll()
+        wasDeviceFaceDown = false
+        pendingQuickEntry = nil
+        pendingQuickEntryMembershipUpsell = false
+        bypassCameraDisguiseForCurrentUnlock = false
+        forceCameraDisguiseForCurrentLock = false
+        cameFromCameraDisguise = false
         shouldAutomaticallyAttemptBiometricUnlock = false
         consecutiveBiometricFailureCount = 0
         pendingUnlockMessage = nil
@@ -370,7 +693,7 @@ final class AppSessionViewModel: ObservableObject {
     }
 
     private func evaluateAutoLock() {
-        guard isUnlocked else { return }
+        guard isUnlocked, autoLockSuspensionTokens.isEmpty else { return }
         let timeoutSeconds = autoLockTimeoutSeconds
         guard timeoutSeconds > 0 else { return }
 

@@ -13,6 +13,10 @@ enum AppSettingsKey {
     static let defaultAdvancedDataProtectionEnabled = false
     static let screenPrivacyProtectionEnabled = "screenPrivacyProtectionEnabled"
     static let defaultScreenPrivacyProtectionEnabled = true
+    static let lockOnFlipFaceDownEnabled = "lockOnFlipFaceDownEnabled"
+    static let defaultLockOnFlipFaceDownEnabled = false
+    static let lockOnDuoFoldEnabled = "lockOnDuoFoldEnabled"
+    static let defaultLockOnDuoFoldEnabled = false
     static let hideContentDuringCapture = "hideContentDuringCapture"
     static let defaultHideContentDuringCapture = true
     static let deleteImportedSystemAssetsAfterImport = "deleteImportedSystemAssetsAfterImport"
@@ -30,13 +34,27 @@ enum AppSettingsKey {
     static let spaceBLibrarySortOption = "spaceBLibrarySortOption"
     static let duplicateScanIncludesSimilarPhotos = "duplicateScanIncludesSimilarPhotos"
     static let lockButtonHintShown = "lockButtonHintShown"
+    static let widgetSettingsGuideShown = "widgetSettingsGuideShown"
+    static let privacySettingsGuideShown = "privacySettingsGuideShown"
+    static let backupRestoreGuideShown = "backupRestoreGuideShown"
+    static let backupFilesGuideShown = "backupFilesGuideShown"
+    static let duplicateScanGuideShown = "duplicateScanGuideShown"
 
     // MARK: - Biometric routing
     static let biometricUnlockMode = "biometricUnlockMode"
     static let biometricDefaultSpace = "biometricDefaultSpace"
+    static let biometricDefaultInnerSpace = "biometricDefaultInnerSpace"
+    static let biometricSplitByDisplayEnabled = "biometricSplitByDisplayEnabled"
     static let biometricScheduledPrimarySpace = "biometricScheduledPrimarySpace"
     static let biometricScheduleStartMinutes = "biometricScheduleStartMinutes"
     static let biometricScheduleEndMinutes = "biometricScheduleEndMinutes"
+    static let biometricScheduleRulesData = "biometricScheduleRulesData"
+
+    // MARK: - Camera disguise
+    static let cameraDisguiseEnabled = "cameraDisguiseEnabled"
+    static let defaultCameraDisguiseEnabled = false
+    static let savedIconBeforeCameraDisguise = "savedIconBeforeCameraDisguise"
+    static let cameraDisguiseIconName = "CameraDisguise"
 
     // MARK: - Passcode preferences
     static let spaceAPasscodeKind = "spaceAPasscodeKind"

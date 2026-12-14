@@ -17,16 +17,25 @@ enum PasscodeUpdateResult {
     case failure(message: String)
 }
 
+enum SpaceDeletionResult: Equatable {
+    case deletedRemainingSpace
+    case resetToOnboarding
+    case failure(message: String)
+}
+
 struct AppLockService {
     private let cryptoService: VaultCryptoService
     private let defaults: UserDefaults
+    private let customApplicationSupportDirectory: URL?
 
     init(
         cryptoService: VaultCryptoService = .shared,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        applicationSupportDirectory: URL? = nil
     ) {
         self.cryptoService = cryptoService
         self.defaults = defaults
+        self.customApplicationSupportDirectory = applicationSupportDirectory
     }
 
     var biometricCapability: (available: Bool, biometryType: LABiometryType) {
@@ -62,13 +71,32 @@ struct AppLockService {
         return defaults.string(forKey: key).flatMap(AppPasscodeKind.init(rawValue:)) ?? .fourDigits
     }
 
-    func biometricKey(context: LAContext) async -> BiometricKeyResult {
+    func biometricKey(
+        context: LAContext,
+        overrideSpace: VaultSpaceKind? = nil,
+        useNeutralPrompt: Bool = false,
+        isInnerDisplay: Bool = false,
+        supportsDisplaySplit: Bool = false
+    ) async -> BiometricKeyResult {
         guard biometricUnlockEnabled else {
             return .failure(message: String(localized: "生物识别已在设置中关闭。"))
         }
 
         do {
-            let targetSpace = BiometricUnlockSettings.load().resolvedSpace()
+            let biometricSettings = BiometricUnlockSettings.load(from: defaults)
+            let resolvedDefault = biometricSettings.resolvedSpace(
+                isInnerDisplay: isInnerDisplay,
+                supportsDisplaySplit: supportsDisplaySplit
+            )
+            let targetSpace: VaultSpaceKind
+            if let overrideSpace, isPasscodeConfigured(for: overrideSpace) {
+                targetSpace = overrideSpace
+            } else if isPasscodeConfigured(for: resolvedDefault) {
+                targetSpace = resolvedDefault
+            } else {
+                targetSpace = .spaceA
+            }
+
             let targetSpaceDisplayName = SpaceDisplaySettings.displayName(for: targetSpace)
             guard isPasscodeConfigured(for: targetSpace) else {
                 return .failure(
@@ -79,7 +107,14 @@ struct AppLockService {
                 )
             }
 
-            let data = try await cryptoService.biometricKeyData(space: targetSpace, context: context)
+            let shouldUseNeutralPrompt = useNeutralPrompt
+                || biometricSettings.usesDynamicRouting(supportsDisplaySplit: supportsDisplaySplit)
+
+            let data = try await cryptoService.biometricKeyData(
+                space: targetSpace,
+                context: context,
+                useNeutralPrompt: shouldUseNeutralPrompt
+            )
             return .success(targetSpace, data)
         } catch {
             return .failure(message: unlockErrorMessage(for: error))
@@ -248,9 +283,178 @@ struct AppLockService {
         cryptoService.lock()
     }
 
+    /// 永久删除指定空间：
+    /// - 单空间时清空所有空间数据与配置，回到首次引导；
+    /// - 双空间删除第二空间时仅移除第二空间；
+    /// - 双空间删除主要空间时将原第二空间零重加密晋升为主要空间。
+    func deleteSpace(
+        _ space: VaultSpaceKind,
+        verifyingPasscode passcode: String,
+        sharedDefaults: UserDefaults? = nil,
+        widgetContainerURL: URL? = nil,
+        reloadWidgetTimelines: Bool = true
+    ) -> SpaceDeletionResult {
+        let verification = verify(passcode: passcode, for: space)
+        if case let .failure(message) = verification {
+            return .failure(message: message)
+        }
+
+        let hasSpaceB = isPasscodeConfigured(for: .spaceB)
+
+        if !hasSpaceB {
+            let wasProUnlocked = WidgetFacadeStore.isProUnlocked(defaults: sharedDefaults)
+
+            cryptoService.wipeAllPersistentKeys()
+            clearCoercionPasscodeStorageForEmergencyWipe()
+            VaultFileStorageService.shared.removeSpaceStorageDirectory(for: .spaceA)
+            VaultFileStorageService.shared.removeSpaceStorageDirectory(for: .spaceB)
+            removeBackupDirectories()
+            MediaThumbnailService.shared.clearCache()
+            SharedImportStore.shared.handleSpaceDeletion(deletedSpace: .spaceA, hasSurvivingSpace: false)
+            if wasProUnlocked {
+                WidgetFacadeStore.setProUnlocked(true, defaults: sharedDefaults, reloadTimelines: false)
+            }
+            QuickEntrySettingsStore.handleSpaceDeletion(
+                deletedSpace: .spaceA,
+                hasSurvivingSpace: false,
+                defaults: defaults,
+                sharedDefaults: sharedDefaults,
+                containerURL: widgetContainerURL,
+                reloadTimelines: reloadWidgetTimelines
+            )
+
+            defaults.removeObject(forKey: AppSettingsKey.spaceAPasscodeKind)
+            defaults.removeObject(forKey: AppSettingsKey.spaceBPasscodeKind)
+            defaults.removeObject(forKey: AppSettingsKey.spaceADisplayName)
+            defaults.removeObject(forKey: AppSettingsKey.spaceBDisplayName)
+            defaults.removeObject(forKey: AppSettingsKey.spaceALibrarySortOption)
+            defaults.removeObject(forKey: AppSettingsKey.spaceBLibrarySortOption)
+            defaults.removeObject(forKey: AppSettingsKey.biometricUnlockEnabled)
+            defaults.removeObject(forKey: AppSettingsKey.biometricUnlockMode)
+            defaults.removeObject(forKey: AppSettingsKey.biometricDefaultSpace)
+            defaults.removeObject(forKey: AppSettingsKey.biometricDefaultInnerSpace)
+            defaults.removeObject(forKey: AppSettingsKey.biometricSplitByDisplayEnabled)
+            defaults.removeObject(forKey: AppSettingsKey.biometricScheduledPrimarySpace)
+            defaults.removeObject(forKey: AppSettingsKey.biometricScheduleStartMinutes)
+            defaults.removeObject(forKey: AppSettingsKey.biometricScheduleEndMinutes)
+            defaults.removeObject(forKey: AppSettingsKey.biometricScheduleRulesData)
+            defaults.removeObject(forKey: AppSettingsKey.lockButtonHintShown)
+            defaults.set(true, forKey: AppSettingsKey.installMarker)
+            defaults.set(true, forKey: AppSettingsKey.legacySecondary1111CleanupCompleted)
+            return .resetToOnboarding
+        }
+
+        if space == .spaceB {
+            cryptoService.lock()
+            cryptoService.deletePersistentKeys(for: .spaceB)
+            VaultFileStorageService.shared.removeSpaceStorageDirectory(for: .spaceB)
+            MediaThumbnailService.shared.clearCache()
+
+            defaults.removeObject(forKey: AppSettingsKey.spaceBPasscodeKind)
+            defaults.removeObject(forKey: AppSettingsKey.spaceBDisplayName)
+            defaults.removeObject(forKey: AppSettingsKey.spaceBLibrarySortOption)
+            defaults.removeObject(forKey: AppSettingsKey.spaceBCoercionPasscodeKind)
+            resetBiometricSettingsToPrimary()
+
+            QuickEntrySettingsStore.handleSpaceDeletion(
+                deletedSpace: .spaceB,
+                hasSurvivingSpace: true,
+                defaults: defaults,
+                sharedDefaults: sharedDefaults,
+                containerURL: widgetContainerURL,
+                reloadTimelines: reloadWidgetTimelines
+            )
+            SharedImportStore.shared.handleSpaceDeletion(deletedSpace: .spaceB, hasSurvivingSpace: true)
+            resetUnlockThrottle()
+            return .deletedRemainingSpace
+        }
+
+        do {
+            try cryptoService.promoteSecondaryKeysToPrimary()
+            try VaultFileStorageService.shared.promoteSecondaryStorageDirectoryToPrimary()
+        } catch {
+            return .failure(message: unlockErrorMessage(for: error))
+        }
+
+        MediaThumbnailService.shared.clearCache()
+
+        let promotedPasscodeKind = defaults.string(forKey: AppSettingsKey.spaceBPasscodeKind)
+            ?? defaults.string(forKey: AppSettingsKey.spaceAPasscodeKind)
+            ?? AppPasscodeKind.fourDigits.rawValue
+        defaults.set(promotedPasscodeKind, forKey: AppSettingsKey.spaceAPasscodeKind)
+        defaults.removeObject(forKey: AppSettingsKey.spaceBPasscodeKind)
+
+        if let customSecondaryName = SpaceDisplaySettings.customDisplayName(for: .spaceB, defaults: defaults) {
+            SpaceDisplaySettings.updateDisplayName(customSecondaryName, for: .spaceA, defaults: defaults)
+        } else {
+            defaults.removeObject(forKey: AppSettingsKey.spaceADisplayName)
+        }
+        defaults.removeObject(forKey: AppSettingsKey.spaceBDisplayName)
+
+        if let secondarySortOption = defaults.object(forKey: AppSettingsKey.spaceBLibrarySortOption) {
+            defaults.set(secondarySortOption, forKey: AppSettingsKey.spaceALibrarySortOption)
+        } else {
+            defaults.removeObject(forKey: AppSettingsKey.spaceALibrarySortOption)
+        }
+        defaults.removeObject(forKey: AppSettingsKey.spaceBLibrarySortOption)
+
+        defaults.removeObject(forKey: AppSettingsKey.spaceACoercionPasscodeKind)
+        defaults.removeObject(forKey: AppSettingsKey.spaceBCoercionPasscodeKind)
+        resetBiometricSettingsToPrimary()
+
+        QuickEntrySettingsStore.handleSpaceDeletion(
+            deletedSpace: .spaceA,
+            hasSurvivingSpace: true,
+            defaults: defaults,
+            sharedDefaults: sharedDefaults,
+            containerURL: widgetContainerURL,
+            reloadTimelines: reloadWidgetTimelines
+        )
+        SharedImportStore.shared.handleSpaceDeletion(deletedSpace: .spaceA, hasSurvivingSpace: true)
+        resetUnlockThrottle()
+        return .deletedRemainingSpace
+    }
+
+    private func resetBiometricSettingsToPrimary() {
+        let existing = BiometricUnlockSettings.load(from: defaults)
+        let resetRules = existing.scheduleRules.map { rule in
+            BiometricScheduleRule(
+                id: rule.id,
+                weekdays: rule.weekdays,
+                startMinutes: rule.startMinutes,
+                endMinutes: rule.endMinutes,
+                outerSpace: .spaceA,
+                innerSpace: .spaceA
+            )
+        }
+        BiometricUnlockSettings(
+            mode: .manual,
+            manualSpace: .spaceA,
+            manualInnerSpace: .spaceA,
+            splitByDisplay: false,
+            scheduleRules: resetRules
+        ).save(to: defaults)
+    }
+
+    private func removeBackupDirectories() {
+        guard let applicationSupportURL = customApplicationSupportDirectory ?? FileManager.default.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first else {
+            return
+        }
+
+        for directoryName in ["BackupRecovery", "BackupFiles"] {
+            let directoryURL = applicationSupportURL.appendingPathComponent(directoryName, isDirectory: true)
+            if FileManager.default.fileExists(atPath: directoryURL.path(percentEncoded: false)) {
+                try? FileManager.default.removeItem(at: directoryURL)
+            }
+        }
+    }
+
     /// 启动时对本地安全状态做一次自检。
     /// 主要解决“App 已经像新安装，但 Keychain 还残留旧密钥”的情况。
-    func reconcilePersistentSecurityState() {
+    func reconcilePersistentSecurityState(sharedDefaults: UserDefaults? = nil) {
         let hasInstallMarker = defaults.bool(forKey: AppSettingsKey.installMarker)
         let hasSpaceAKey = isPasscodeConfigured(for: .spaceA)
         let hasSpaceBKey = isPasscodeConfigured(for: .spaceB)
@@ -260,6 +464,13 @@ struct AppLockService {
         if !hasInstallMarker {
             if hasSpaceAKey || hasSpaceBKey {
                 wipeAllSecurityState()
+            }
+            CachedMembershipStore.shared.clear()
+            WidgetFacadeStore.setProUnlocked(false, defaults: sharedDefaults, reloadTimelines: false)
+            var sharedState = SharedImportStore.shared.appState
+            if sharedState.currentTierRawValue != 0 {
+                sharedState.currentTierRawValue = 0
+                SharedImportStore.shared.appState = sharedState
             }
             defaults.set(true, forKey: AppSettingsKey.installMarker)
             // Fresh installs never had the legacy "1111" secondary passcode; skip that cleanup
@@ -598,9 +809,12 @@ struct AppLockService {
         defaults.removeObject(forKey: AppSettingsKey.spaceBCoercionPasscodeKind)
         defaults.removeObject(forKey: AppSettingsKey.biometricUnlockMode)
         defaults.removeObject(forKey: AppSettingsKey.biometricDefaultSpace)
+        defaults.removeObject(forKey: AppSettingsKey.biometricDefaultInnerSpace)
+        defaults.removeObject(forKey: AppSettingsKey.biometricSplitByDisplayEnabled)
         defaults.removeObject(forKey: AppSettingsKey.biometricScheduledPrimarySpace)
         defaults.removeObject(forKey: AppSettingsKey.biometricScheduleStartMinutes)
         defaults.removeObject(forKey: AppSettingsKey.biometricScheduleEndMinutes)
+        defaults.removeObject(forKey: AppSettingsKey.biometricScheduleRulesData)
         deleteKeychainItem(account: coercionAccount())
         deleteKeychainItem(account: unlockThrottleAccount)
         MonotonicLockoutTracker.clear()

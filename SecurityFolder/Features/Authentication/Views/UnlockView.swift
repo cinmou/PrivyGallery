@@ -23,6 +23,10 @@ struct UnlockView: View {
 
     @AppStorage(AppSettingsKey.autoSubmitNumericPasscode)
     private var autoSubmitNumericPasscode = AppSettingsKey.defaultAutoSubmitNumericPasscode
+    #if !targetEnvironment(macCatalyst)
+    @AppStorage(AppSettingsKey.cameraDisguiseEnabled)
+    private var cameraDisguiseEnabled = AppSettingsKey.defaultCameraDisguiseEnabled
+    #endif
 
     @State private var navigationDirection: NavigationDirection = .forward
     @State private var unlockInput = ""
@@ -173,7 +177,7 @@ struct UnlockView: View {
     }
 
     private var onboardingWelcomeView: some View {
-        // 首次启动第 1 页：纯欢迎页。
+        // 首次启动第 1 页：欢迎页与核心特性亮点。
         List {
             Section {
                 VStack(spacing: onboardingSpacing) {
@@ -204,6 +208,36 @@ struct UnlockView: View {
             }
 
             Section {
+                onboardingFeatureRow(
+                    symbol: "lock.shield.fill",
+                    title: String(localized: "本地加密保险箱"),
+                    subtitle: String(localized: "照片与视频加密保存在本机，不上传云端")
+                )
+                onboardingFeatureRow(
+                    symbol: "rectangle.split.2x1.fill",
+                    title: String(localized: "独立双空间"),
+                    subtitle: String(localized: "不同密码进入各自独立的空间")
+                )
+                #if !targetEnvironment(macCatalyst)
+                onboardingFeatureRow(
+                    symbol: "camera.fill",
+                    title: String(localized: "应用内拍摄"),
+                    subtitle: String(localized: "拍摄内容直接加密保存，不写入系统相册")
+                )
+                onboardingFeatureRow(
+                    symbol: "camera.viewfinder",
+                    title: String(localized: "伪装 App 为相机"),
+                    subtitle: String(localized: "图标变为相机，打开即真相机，连点顶部进入解锁页")
+                )
+                #endif
+                onboardingFeatureRow(
+                    symbol: "photo.on.rectangle.angled",
+                    title: String(localized: "桌面相册小组件"),
+                    subtitle: String(localized: "在桌面展示指定照片，点击进入对应空间")
+                )
+            }
+
+            Section {
                 centeredActionButton(title: String(localized: "下一步")) {
                     advanceOnboarding()
                 }
@@ -213,6 +247,28 @@ struct UnlockView: View {
         .navigationTitle(String(localized: "欢迎"))
         .navigationBarTitleDisplayMode(.inline)
         .modifier(OnboardingContainerModifier(isWide: isWideLayout))
+    }
+
+    private func onboardingFeatureRow(symbol: String, title: String, subtitle: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: symbol)
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(.tint)
+                .frame(width: 32, height: 32)
+                .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                Text(subtitle)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 3)
     }
 
     private var privacyPlaceholderView: some View {
@@ -671,6 +727,24 @@ struct UnlockView: View {
             onUnlock: submitUnlock
         )
         .toolbar(.hidden, for: .navigationBar)
+        #if !targetEnvironment(macCatalyst)
+        .overlay(alignment: .topLeading) {
+            if cameraDisguiseEnabled || session.cameFromCameraDisguise {
+                Button {
+                    session.returnToCameraDisguise()
+                } label: {
+                    Image(systemName: "camera")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Rectangle())
+                }
+                .padding(.top, 8)
+                .padding(.leading, 12)
+                .accessibilityLabel(String(localized: "返回相机"))
+            }
+        }
+        #endif
     }
 
     private var lockoutMessage: String? {
@@ -829,7 +903,8 @@ struct UnlockView: View {
             session.isSceneActive ? "active" : "inactive",
             session.canAutomaticallyAttemptBiometricUnlock ? "auto" : "manual",
             session.requiresPasscodeAfterBiometricFailures ? "passcodeOnly" : "biometricOK",
-            unlockInput.isEmpty ? "idle" : "typing"
+            unlockInput.isEmpty ? "idle" : "typing",
+            session.quickEntryTriggerID.uuidString
         ].joined(separator: "|")
     }
 }

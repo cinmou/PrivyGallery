@@ -7,10 +7,18 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		F9A100012FB00001007DB063 /* Widgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F9A100032FB00001007DB063 /* Widgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		F9FE727F2FA6BAD8007DB063 /* Share.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = F9FE72752FA6BAD8007DB063 /* Share.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		F9A100022FB00001007DB063 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F9B3BCAF2F9AC2D800B593BE /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = F9A1000A2FB00001007DB063;
+			remoteInfo = Widgets;
+		};
 		F9FE727D2FA6BAD8007DB063 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = F9B3BCAF2F9AC2D800B593BE /* Project object */;
@@ -28,6 +36,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				F9FE727F2FA6BAD8007DB063 /* Share.appex in Embed Foundation Extensions */,
+				F9A100012FB00001007DB063 /* Widgets.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -35,11 +44,38 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		F9A100032FB00001007DB063 /* Widgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Widgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		F9B3BCB72F9AC2D800B593BE /* PrivyGallery.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = PrivyGallery.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F9FE72752FA6BAD8007DB063 /* Share.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = Share.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		F9A100042FB00001007DB063 /* Exceptions for "Widgets" folder in "Widgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = F9A1000A2FB00001007DB063 /* Widgets */;
+		};
+		F9A100052FB00001007DB063 /* Exceptions for "Widgets" folder in "SecurityFolder" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				InfoPlist.xcstrings,
+				Localizable.xcstrings,
+				PrivyGalleryWidgetsBundle.swift,
+				QuickEntryControlWidget.swift,
+				StealthAlbumWidget.swift,
+			);
+			target = F9B3BCB62F9AC2D800B593BE /* SecurityFolder */;
+		};
+		F9B3BCCA2FB0000200B593BE /* Exceptions for "SecurityFolder" folder in "SecurityFolder" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = F9B3BCB62F9AC2D800B593BE /* SecurityFolder */;
+		};
 		F9FE72802FA6BAD8007DB063 /* Exceptions for "Share" folder in "Share" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -62,8 +98,20 @@
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		F9A100062FB00001007DB063 /* Widgets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				F9A100052FB00001007DB063 /* Exceptions for "Widgets" folder in "SecurityFolder" target */,
+				F9A100042FB00001007DB063 /* Exceptions for "Widgets" folder in "Widgets" target */,
+			);
+			path = Widgets;
+			sourceTree = "<group>";
+		};
 		F9B3BCB92F9AC2D800B593BE /* SecurityFolder */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				F9B3BCCA2FB0000200B593BE /* Exceptions for "SecurityFolder" folder in "SecurityFolder" target */,
+			);
 			path = SecurityFolder;
 			sourceTree = "<group>";
 		};
@@ -79,6 +127,13 @@
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		F9A100082FB00001007DB063 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F9B3BCB42F9AC2D800B593BE /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -101,6 +156,7 @@
 			children = (
 				F9B3BCB92F9AC2D800B593BE /* SecurityFolder */,
 				F9FE72762FA6BAD8007DB063 /* Share */,
+				F9A100062FB00001007DB063 /* Widgets */,
 				F9B3BCB82F9AC2D800B593BE /* Products */,
 			);
 			sourceTree = "<group>";
@@ -110,6 +166,7 @@
 			children = (
 				F9B3BCB72F9AC2D800B593BE /* PrivyGallery.app */,
 				F9FE72752FA6BAD8007DB063 /* Share.appex */,
+				F9A100032FB00001007DB063 /* Widgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -117,6 +174,28 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		F9A1000A2FB00001007DB063 /* Widgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = F9A1000C2FB00001007DB063 /* Build configuration list for PBXNativeTarget "Widgets" */;
+			buildPhases = (
+				F9A100072FB00001007DB063 /* Sources */,
+				F9A100082FB00001007DB063 /* Frameworks */,
+				F9A100092FB00001007DB063 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				F9A100062FB00001007DB063 /* Widgets */,
+			);
+			name = Widgets;
+			packageProductDependencies = (
+			);
+			productName = Widgets;
+			productReference = F9A100032FB00001007DB063 /* Widgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		F9B3BCB62F9AC2D800B593BE /* SecurityFolder */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = F9B3BCC42F9AC2D900B593BE /* Build configuration list for PBXNativeTarget "SecurityFolder" */;
@@ -130,8 +209,10 @@
 			);
 			dependencies = (
 				F9FE727E2FA6BAD8007DB063 /* PBXTargetDependency */,
+				F9A1000B2FB00001007DB063 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
+				F9A100062FB00001007DB063 /* Widgets */,
 				F9B3BCB92F9AC2D800B593BE /* SecurityFolder */,
 				F9FE72762FA6BAD8007DB063 /* Share */,
 			);
@@ -174,6 +255,9 @@
 				LastSwiftUpdateCheck = 2640;
 				LastUpgradeCheck = 2640;
 				TargetAttributes = {
+					F9A1000A2FB00001007DB063 = {
+						CreatedOnToolsVersion = 26.4.1;
+					};
 					F9B3BCB62F9AC2D800B593BE = {
 						CreatedOnToolsVersion = 26.4.1;
 					};
@@ -209,11 +293,19 @@
 			targets = (
 				F9B3BCB62F9AC2D800B593BE /* SecurityFolder */,
 				F9FE72742FA6BAD8007DB063 /* Share */,
+				F9A1000A2FB00001007DB063 /* Widgets */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		F9A100092FB00001007DB063 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F9B3BCB52F9AC2D800B593BE /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -231,6 +323,13 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		F9A100072FB00001007DB063 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F9B3BCB32F9AC2D800B593BE /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -248,6 +347,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		F9A1000B2FB00001007DB063 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = F9A1000A2FB00001007DB063 /* Widgets */;
+			targetProxy = F9A100022FB00001007DB063 /* PBXContainerItemProxy */;
+		};
 		F9FE727E2FA6BAD8007DB063 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = F9FE72742FA6BAD8007DB063 /* Share */;
@@ -256,6 +360,94 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		F9A1000D2FB00001007DB063 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Widgets/Widgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 61;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_INCOMING_NETWORK_CONNECTIONS = NO;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = NO;
+				ENABLE_RESOURCE_ACCESS_AUDIO_INPUT = NO;
+				ENABLE_RESOURCE_ACCESS_BLUETOOTH = NO;
+				ENABLE_RESOURCE_ACCESS_CALENDARS = NO;
+				ENABLE_RESOURCE_ACCESS_CAMERA = NO;
+				ENABLE_RESOURCE_ACCESS_CONTACTS = NO;
+				ENABLE_RESOURCE_ACCESS_LOCATION = NO;
+				ENABLE_RESOURCE_ACCESS_PRINTING = NO;
+				ENABLE_RESOURCE_ACCESS_USB = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Widgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "私影相册";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.5;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cinmouice.MediaVault.Widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2,6";
+			};
+			name = Debug;
+		};
+		F9A1000E2FB00001007DB063 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Widgets/Widgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 61;
+				ENABLE_APP_SANDBOX = YES;
+				ENABLE_INCOMING_NETWORK_CONNECTIONS = NO;
+				ENABLE_OUTGOING_NETWORK_CONNECTIONS = NO;
+				ENABLE_RESOURCE_ACCESS_AUDIO_INPUT = NO;
+				ENABLE_RESOURCE_ACCESS_BLUETOOTH = NO;
+				ENABLE_RESOURCE_ACCESS_CALENDARS = NO;
+				ENABLE_RESOURCE_ACCESS_CAMERA = NO;
+				ENABLE_RESOURCE_ACCESS_CONTACTS = NO;
+				ENABLE_RESOURCE_ACCESS_LOCATION = NO;
+				ENABLE_RESOURCE_ACCESS_PRINTING = NO;
+				ENABLE_RESOURCE_ACCESS_USB = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = Widgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "私影相册";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 2.5;
+				PRODUCT_BUNDLE_IDENTIFIER = com.cinmouice.MediaVault.Widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = YES;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2,6";
+			};
+			name = Release;
+		};
 		F9B3BCC22F9AC2D900B593BE /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -388,10 +580,11 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = Gallery;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = SecurityFolder/SecurityFolder.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "SecurityFolder/SecurityFolder-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 55;
+				CURRENT_PROJECT_VERSION = 61;
 				DEVELOPMENT_LANGUAGE = "zh-Hans";
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = NO;
@@ -406,10 +599,14 @@
 				ENABLE_RESOURCE_ACCESS_PRINTING = NO;
 				ENABLE_RESOURCE_ACCESS_USB = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = SecurityFolder/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "私影相册";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_NSCameraUsageDescription = "允许访问相机以拍摄照片和录制视频。";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "用于通过 Face ID 解锁你的私密媒体空间。Face ID 仅用于本机身份验证，我们不会访问或保存你的面部数据。";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "允许访问麦克风以在录制视频时收录声音。";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "允许将拍摄的照片和视频保存到系统图库。";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "允许访问你的系统图库，以便导入照片和视频，并在你确认后删除已导入的原件。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -421,7 +618,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.3.1;
+				MARKETING_VERSION = 2.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.cinmouice.MediaVault;
 				PRODUCT_NAME = PrivyGallery;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -443,10 +640,11 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = Gallery;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				CODE_SIGN_ENTITLEMENTS = SecurityFolder/SecurityFolder.entitlements;
 				"CODE_SIGN_ENTITLEMENTS[sdk=macosx*]" = "SecurityFolder/SecurityFolder-Mac.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 55;
+				CURRENT_PROJECT_VERSION = 61;
 				DEVELOPMENT_LANGUAGE = "zh-Hans";
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = NO;
@@ -461,10 +659,14 @@
 				ENABLE_RESOURCE_ACCESS_PRINTING = NO;
 				ENABLE_RESOURCE_ACCESS_USB = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = SecurityFolder/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "私影相册";
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.utilities";
+				INFOPLIST_KEY_NSCameraUsageDescription = "允许访问相机以拍摄照片和录制视频。";
 				INFOPLIST_KEY_NSFaceIDUsageDescription = "用于通过 Face ID 解锁你的私密媒体空间。Face ID 仅用于本机身份验证，我们不会访问或保存你的面部数据。";
+				INFOPLIST_KEY_NSMicrophoneUsageDescription = "允许访问麦克风以在录制视频时收录声音。";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "允许将拍摄的照片和视频保存到系统图库。";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "允许访问你的系统图库，以便导入照片和视频，并在你确认后删除已导入的原件。";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
@@ -476,7 +678,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.3.1;
+				MARKETING_VERSION = 2.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.cinmouice.MediaVault;
 				PRODUCT_NAME = PrivyGallery;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
@@ -498,7 +700,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Share/Share.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 55;
+				CURRENT_PROJECT_VERSION = 61;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = NO;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = NO;
@@ -520,7 +722,8 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.3.1;
+				LM_SKIP_METADATA_EXTRACTION = YES;
+				MARKETING_VERSION = 2.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.cinmouice.MediaVault.Share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -542,7 +745,7 @@
 			buildSettings = {
 				CODE_SIGN_ENTITLEMENTS = Share/Share.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 55;
+				CURRENT_PROJECT_VERSION = 61;
 				ENABLE_APP_SANDBOX = YES;
 				ENABLE_INCOMING_NETWORK_CONNECTIONS = NO;
 				ENABLE_OUTGOING_NETWORK_CONNECTIONS = NO;
@@ -564,7 +767,8 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 2.3.1;
+				LM_SKIP_METADATA_EXTRACTION = YES;
+				MARKETING_VERSION = 2.5;
 				PRODUCT_BUNDLE_IDENTIFIER = com.cinmouice.MediaVault.Share;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SKIP_INSTALL = YES;
@@ -584,6 +788,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		F9A1000C2FB00001007DB063 /* Build configuration list for PBXNativeTarget "Widgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				F9A1000D2FB00001007DB063 /* Debug */,
+				F9A1000E2FB00001007DB063 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		F9B3BCB22F9AC2D800B593BE /* Build configuration list for PBXProject "SecurityFolder" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

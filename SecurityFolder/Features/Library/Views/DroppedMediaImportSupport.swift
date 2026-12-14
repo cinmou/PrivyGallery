@@ -159,6 +159,8 @@ fileprivate struct PresentedImportResult: Identifiable {
 final class MediaImportFlowController: ObservableObject {
     @Published var showingManagedPhotoImporter = false
     @Published var showingFileImporter = false
+    @Published var showingCameraCapture = false
+    @Published var cameraInitialMode: VaultCameraCaptureMode = .photo
     @Published var isDropTargeted = false
     @Published fileprivate var importedSystemAssetsDeletionPrompt: ImportedSystemAssetsDeletionPrompt?
     @Published fileprivate var presentedImportResult: PresentedImportResult?
@@ -173,11 +175,23 @@ final class MediaImportFlowController: ObservableObject {
         activeDropLoadTask = nil
         showingManagedPhotoImporter = false
         showingFileImporter = false
+        showingCameraCapture = false
         isDropTargeted = false
         presentedImportResult = nil
         importedSystemAssetsDeletionPrompt = nil
         DroppedMediaImportSupport.cleanupAllTemporaryDirectories()
         SystemPhotoImporterSheet.cleanupAllTemporaryDirectories()
+        VaultCameraCaptureSupport.cleanupAllTemporaryDirectories()
+    }
+
+    func beginCameraCapture(
+        initialMode: VaultCameraCaptureMode = .photo,
+        viewModel: MediaLibraryViewModel
+    ) {
+        guard VaultCameraCaptureSupport.isCameraAvailable, viewModel.canShowRealData else { return }
+        guard viewModel.canImportAdditionalItems(1) else { return }
+        cameraInitialMode = initialMode
+        showingCameraCapture = true
     }
 
     func beginSystemPhotoImport(
@@ -370,6 +384,21 @@ private struct MediaImportFlowModifier: ViewModifier {
                     )
                 }
             }
+            #if !targetEnvironment(macCatalyst)
+            .fullScreenCover(isPresented: $controller.showingCameraCapture) {
+                VaultCameraSheetView(
+                    viewModel: viewModel,
+                    targetAlbumID: targetAlbumID(),
+                    initialMode: controller.cameraInitialMode,
+                    onDismiss: {
+                        controller.showingCameraCapture = false
+                    },
+                    onOpenMembership: {
+                        viewModel.presentMembershipUpsell()
+                    }
+                )
+            }
+            #endif
             .onReceive(NotificationCenter.default.publisher(for: .vaultDidLock)) { _ in
                 controller.handleVaultDidLock()
             }

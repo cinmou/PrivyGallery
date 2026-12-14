@@ -9,6 +9,8 @@ struct DuplicateMediaView: View {
     }
 
     @ObservedObject var library: MediaLibraryViewModel
+    @AppStorage(AppSettingsKey.duplicateScanGuideShown) private var duplicateScanGuideShown = false
+    @State private var showingGuideAlert = false
     @State private var scanID: UUID?
     @AppStorage(AppSettingsKey.duplicateScanIncludesSimilarPhotos) private var includeNearPhotos = false
     @State private var result: DuplicateMediaScan.Result?
@@ -228,6 +230,12 @@ struct DuplicateMediaView: View {
             guard let scanID else { return }
             await scan(id: scanID)
         }
+        .onAppear {
+            if !duplicateScanGuideShown {
+                duplicateScanGuideShown = true
+                showingGuideAlert = true
+            }
+        }
         .onDisappear { scanID = nil }
         .onReceive(NotificationCenter.default.publisher(for: .vaultDidLock)) { _ in
             scanID = nil
@@ -236,6 +244,7 @@ struct DuplicateMediaView: View {
             selectedIDs.removeAll()
             preview = nil
             showingTrashConfirmation = false
+            showingGuideAlert = false
         }
         .fullScreenCover(item: $preview) { session in
             MediaViewerView(
@@ -251,6 +260,11 @@ struct DuplicateMediaView: View {
                 canSelectItem: { canSelect($0.id) },
                 onDismiss: { preview = nil }
             )
+        }
+        .alert(String(localized: "查找重复项"), isPresented: $showingGuideAlert) {
+            Button(String(localized: "知道了"), role: .cancel) {}
+        } message: {
+            Text(String(localized: "仅在本机比对当前空间普通照片和视频以查找重复或相似项目，强加密与回收站内容不参与扫描。清理前可逐组确认保留项。"))
         }
         .alert("将 \(selectedIDs.count) 项移到回收站", isPresented: $showingTrashConfirmation) {
             Button("取消", role: .cancel) {}

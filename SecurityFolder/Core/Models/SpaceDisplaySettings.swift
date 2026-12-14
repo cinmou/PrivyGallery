@@ -34,6 +34,22 @@ enum SpaceDisplaySettings {
         }
     }
 
+    static func customDisplayName(
+        for space: VaultSpaceKind,
+        defaults: UserDefaults = .standard
+    ) -> String? {
+        let key = nameKey(for: space)
+        guard let storedValue = defaults.string(forKey: key)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+              !storedValue.isEmpty else {
+            return nil
+        }
+        if legacyDefaultNames(for: space).contains(storedValue) || storedValue == defaultName(for: space) {
+            return nil
+        }
+        return storedValue
+    }
+
     static func defaultName(for space: VaultSpaceKind) -> String {
         switch space {
         case .spaceA:

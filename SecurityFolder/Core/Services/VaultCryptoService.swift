@@ -72,15 +72,26 @@ final class VaultCryptoService {
     }
 
     /// 认证后返回空间密钥；由 Session 确认请求仍有效后再激活密钥。
-    func biometricKeyData(space: VaultSpaceKind, context: LAContext) async throws -> Data {
+    func biometricKeyData(
+        space: VaultSpaceKind,
+        context: LAContext,
+        useNeutralPrompt: Bool = false
+    ) async throws -> Data {
         guard biometricUnlockAvailable else {
             throw VaultCryptoError.biometricUnavailable
         }
-        context.localizedReason = String.localizedStringWithFormat(
-            String(localized: "使用 %@ 解锁%@"),
-            biometricDisplayName,
-            SpaceDisplaySettings.displayName(for: space)
-        )
+        if useNeutralPrompt {
+            context.localizedReason = String.localizedStringWithFormat(
+                String(localized: "使用 %@ 解锁"),
+                biometricDisplayName
+            )
+        } else {
+            context.localizedReason = String.localizedStringWithFormat(
+                String(localized: "使用 %@ 解锁%@"),
+                biometricDisplayName,
+                SpaceDisplaySettings.displayName(for: space)
+            )
+        }
         let account = biometricAccount(for: space)
         let service = keychainService
         // Keychain waits synchronously for Face ID. Keep that wait off the UI thread,
@@ -120,10 +131,17 @@ final class VaultCryptoService {
             throw VaultCryptoError.keyUnavailable
         }
 
-        let wrappingKey = wrappingKey(for: space, passcode: passcode)
-        let sealedBox = try AES.GCM.SealedBox(combined: wrappedKeyData)
-        var rawKeyData = try AES.GCM.open(sealedBox, using: wrappingKey)
+        let opened = try openWrappedKey(wrappedKeyData, for: space, passcode: passcode)
+        var rawKeyData = opened.rawKeyData
         defer { zeroize(&rawKeyData) }
+        if space == .spaceA {
+            if opened.usedPromotedSalt {
+                try saveWrappedKey(rawKeyData, for: .spaceA, passcode: passcode)
+                deleteKeychainItem(for: promotedPrimarySaltAccount)
+            } else if keychainItemExists(for: promotedPrimarySaltAccount) {
+                deleteKeychainItem(for: promotedPrimarySaltAccount)
+            }
+        }
         setActiveKey(SymmetricKey(data: rawKeyData), for: space)
         try saveBiometricKeyIfMissing(rawKeyData, for: space)
     }
@@ -131,11 +149,10 @@ final class VaultCryptoService {
     /// 只校验密码能否解开该空间的主密钥，不加载密钥，也不清除其他空间已加载的密钥。
     func verifyPasscode(_ passcode: String, for space: VaultSpaceKind) -> Bool {
         guard let wrappedKeyData = try? keychainData(for: wrappedAccount(for: space)),
-              let sealedBox = try? AES.GCM.SealedBox(combined: wrappedKeyData),
-              var rawKeyData = try? AES.GCM.open(sealedBox, using: wrappingKey(for: space, passcode: passcode)) else {
+              var opened = try? openWrappedKey(wrappedKeyData, for: space, passcode: passcode) else {
             return false
         }
-        zeroize(&rawKeyData)
+        zeroize(&opened.rawKeyData)
         return true
     }
 
@@ -149,6 +166,9 @@ final class VaultCryptoService {
         var rawKeyData = newKey.rawData
         defer { zeroize(&rawKeyData) }
         try saveWrappedKey(rawKeyData, for: space, passcode: newPasscode)
+        if space == .spaceA {
+            deleteKeychainItem(for: promotedPrimarySaltAccount)
+        }
         try saveBiometricKey(rawKeyData, for: space)
         setActiveKey(newKey, for: space)
     }
@@ -159,13 +179,46 @@ final class VaultCryptoService {
             throw VaultCryptoError.keyUnavailable
         }
 
-        let oldWrappingKey = wrappingKey(for: space, passcode: oldPasscode)
-        let sealedBox = try AES.GCM.SealedBox(combined: wrappedKeyData)
-        var rawKeyData = try AES.GCM.open(sealedBox, using: oldWrappingKey)
+        let opened = try openWrappedKey(wrappedKeyData, for: space, passcode: oldPasscode)
+        var rawKeyData = opened.rawKeyData
         defer { zeroize(&rawKeyData) }
         try saveWrappedKey(rawKeyData, for: space, passcode: newPasscode)
+        if space == .spaceA {
+            deleteKeychainItem(for: promotedPrimarySaltAccount)
+        }
         try saveBiometricKey(rawKeyData, for: space)
         setActiveKey(SymmetricKey(data: rawKeyData), for: space)
+    }
+
+    func deletePersistentKeys(for space: VaultSpaceKind) {
+        deleteKeychainItem(for: wrappedAccount(for: space))
+        deleteKeychainItem(for: biometricAccount(for: space))
+        if space == .spaceA {
+            deleteKeychainItem(for: promotedPrimarySaltAccount)
+        }
+    }
+
+    /// 删除主空间时，零重加密将第二空间的包裹 DEK 晋升为主空间，并标记旧盐值以便首次解锁透明重包裹。
+    func promoteSecondaryKeysToPrimary() throws {
+        lock()
+
+        guard let secondaryWrappedKeyData = try keychainData(for: wrappedAccount(for: .spaceB)) else {
+            throw VaultCryptoError.keyUnavailable
+        }
+
+        try saveKeychainData(
+            secondaryWrappedKeyData,
+            account: wrappedAccount(for: .spaceA),
+            accessControl: nil
+        )
+        try saveKeychainData(
+            Data([1]),
+            account: promotedPrimarySaltAccount,
+            accessControl: nil
+        )
+        deleteKeychainItem(for: biometricAccount(for: .spaceA))
+        deleteKeychainItem(for: wrappedAccount(for: .spaceB))
+        deleteKeychainItem(for: biometricAccount(for: .spaceB))
     }
 
     func lock() {
@@ -216,7 +269,7 @@ final class VaultCryptoService {
         SecItemDelete(query as CFDictionary)
     }
 
-    func encryptImportedFile(
+    nonisolated func encryptImportedFile(
         from sourceURL: URL,
         to destinationURL: URL,
         space: VaultSpaceKind,
@@ -226,7 +279,7 @@ final class VaultCryptoService {
         try encryptFile(from: sourceURL, to: destinationURL, using: key, progress: progress)
     }
 
-    func encryptPlaintextData(_ data: Data, to destinationURL: URL, space: VaultSpaceKind) throws {
+    nonisolated func encryptPlaintextData(_ data: Data, to destinationURL: URL, space: VaultSpaceKind) throws {
         let key = try activeKey(for: space)
         try writeEncryptedData(data, to: destinationURL, using: key)
     }
@@ -632,7 +685,7 @@ final class VaultCryptoService {
         )
     }
 
-    private func encryptFile(
+    nonisolated private func encryptFile(
         from sourceURL: URL,
         to destinationURL: URL,
         using key: SymmetricKey,
@@ -700,7 +753,7 @@ final class VaultCryptoService {
         }
     }
 
-    private func writeEncryptedData(_ plaintextData: Data, to destinationURL: URL, using key: SymmetricKey) throws {
+    nonisolated private func writeEncryptedData(_ plaintextData: Data, to destinationURL: URL, using key: SymmetricKey) throws {
         let tempURL = destinationURL
             .deletingLastPathComponent()
             .appendingPathComponent(".\(UUID().uuidString).tmp")
@@ -1007,6 +1060,32 @@ final class VaultCryptoService {
         return status != errSecItemNotFound
     }
 
+    private func openWrappedKey(
+        _ wrappedKeyData: Data,
+        for space: VaultSpaceKind,
+        passcode: String
+    ) throws -> (rawKeyData: Data, usedPromotedSalt: Bool) {
+        let sealedBox = try AES.GCM.SealedBox(combined: wrappedKeyData)
+        if space == .spaceA && keychainItemExists(for: promotedPrimarySaltAccount) {
+            if let rawKeyData = try? AES.GCM.open(sealedBox, using: wrappingKey(for: .spaceB, passcode: passcode)) {
+                return (rawKeyData, true)
+            }
+            let fallbackRawKeyData = try AES.GCM.open(sealedBox, using: wrappingKey(for: .spaceA, passcode: passcode))
+            return (fallbackRawKeyData, false)
+        }
+        let rawKeyData = try AES.GCM.open(sealedBox, using: wrappingKey(for: space, passcode: passcode))
+        return (rawKeyData, false)
+    }
+
+    private func deleteKeychainItem(for account: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: keychainService,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+
     private func wrappingKey(for space: VaultSpaceKind, passcode: String) -> SymmetricKey {
         var material = Data("SecurityFolder|\(space.rawValue)|\(passcode)".utf8)
         defer { zeroize(&material) }
@@ -1023,7 +1102,7 @@ final class VaultCryptoService {
         try fileManager.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path(percentEncoded: false))
     }
 
-    private func sourceFileSize(at url: URL) -> Int64 {
+    nonisolated private func sourceFileSize(at url: URL) -> Int64 {
         guard let attributes = try? fileManager.attributesOfItem(atPath: url.path(percentEncoded: false)),
               let size = attributes[.size] as? NSNumber else {
             return 0
@@ -1048,12 +1127,12 @@ final class VaultCryptoService {
         return data
     }
 
-    private func data<T>(from value: T) -> Data where T: FixedWidthInteger {
+    nonisolated private func data<T>(from value: T) -> Data where T: FixedWidthInteger {
         var bigEndianValue = value.bigEndian
         return Data(bytes: &bigEndianValue, count: MemoryLayout<T>.size)
     }
 
-    private func data(from value: UInt8) -> Data {
+    nonisolated private func data(from value: UInt8) -> Data {
         Data([value])
     }
 
@@ -1071,6 +1150,10 @@ final class VaultCryptoService {
 
     private func wrappedAccount(for space: VaultSpaceKind) -> String {
         "space.\(space.rawValue).wrapped.key"
+    }
+
+    private var promotedPrimarySaltAccount: String {
+        "space.spaceA.promoted.salt"
     }
 }
 

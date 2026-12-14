@@ -6,7 +6,7 @@
 ## 技术栈与构建
 
 - Xcode 工程 `SecurityFolder.xcodeproj`，App 目标与 scheme 为 `SecurityFolder`，产品名为 PrivyGallery。
-- 共享扩展目标与 scheme 为 `Share`；App 构建同时构建并嵌入扩展。
+- 共享扩展目标为 `Share`，桌面小组件与控制中心按钮扩展目标为 `Widgets`；App 构建同时构建并嵌入两个扩展。
 - App 与扩展的 iOS 部署目标为 18.0，启用 Mac Catalyst；Swift 语言模式为 5.0。
   构建使用 Xcode 26 或更新版本的 SDK，部署目标不等于构建 SDK 版本。
 - App 默认 MainActor 隔离；后台任务使用明确的非隔离实现与可传递值。
@@ -22,13 +22,14 @@
 | `SecurityFolder/App/` | 会话、当前空间、认证生命周期和窗口级隐私遮罩 |
 | `SecurityFolder/Core/Models/` | 空间、相册、媒体、排序和设置模型 |
 | `SecurityFolder/Core/Services/` | 加密、文件和元数据持久化、导入导出、备份文件管理 |
-| `SecurityFolder/Features/` | Authentication、Library、MediaViewer、Settings 的界面与业务协调 |
+| `SecurityFolder/Features/` | Authentication、Camera、Library、MediaViewer、Settings 的界面与业务协调 |
 | `SecurityFolder/Shared/` | 跨功能的视图组件、布局选择与通知 |
 | `Share/` | App Group 中的共享导入队列及扩展界面 |
+| `Widgets/` | 桌面相册伪装小组件、iOS 控制中心按钮及与主应用共用的中性快捷预设协议 |
 | `tools/tests/` | 编译实际 Swift 源码或抽取声明后运行的轻量回归检查 |
 | `tools/vault-unpacker/` | 无需 App 的备份解密和原始文件提取工具 |
 
-Xcode 使用文件系统同步目录；部分 `Share/` 源码也被 App 编译。
+Xcode 使用文件系统同步目录；部分 `Share/` 与 `Widgets/` 源码（如 `SharedImportSupport.swift`、`QuickEntryShared.swift`）也被 App 编译。
 新增共享文件时检查目标归属，不能只凭所在目录判断会被哪个目标编译。
 
 ## 数据与持久化

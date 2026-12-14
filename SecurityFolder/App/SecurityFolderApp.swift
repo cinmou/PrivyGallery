@@ -90,7 +90,8 @@ struct SecurityFolderApp: App {
         let temporaryURL = fileManager.temporaryDirectory
         let fixedDirectories = [
             temporaryURL.appendingPathComponent("VaultDecryptedCache", isDirectory: true),
-            temporaryURL.appendingPathComponent("SystemPhotoImporter", isDirectory: true)
+            temporaryURL.appendingPathComponent("SystemPhotoImporter", isDirectory: true),
+            temporaryURL.appendingPathComponent(VaultCameraCaptureSupport.stagingDirectoryName, isDirectory: true)
         ]
 
         for directory in fixedDirectories where fileManager.fileExists(atPath: directory.path()) {

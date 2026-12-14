@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "AppIconPreview_TangerinePop.png",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

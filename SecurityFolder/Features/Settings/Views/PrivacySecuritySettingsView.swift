@@ -4,6 +4,9 @@ import LocalAuthentication
 struct PrivacySecuritySettingsView: View {
     @ObservedObject var session: AppSessionViewModel
     let controls: SettingsPrivacySectionView
+    @AppStorage(AppSettingsKey.privacySettingsGuideShown)
+    private var privacySettingsGuideShown = false
+    @State private var showingGuideAlert = false
 
     var body: some View {
         Group {
@@ -61,6 +64,31 @@ struct PrivacySecuritySettingsView: View {
         }
         .navigationTitle(String(localized: "隐私与安全"))
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            guard !privacySettingsGuideShown else { return }
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled, !privacySettingsGuideShown else { return }
+            showingGuideAlert = true
+        }
+        .onChange(of: showingGuideAlert) { oldValue, newValue in
+            if oldValue && !newValue {
+                privacySettingsGuideShown = true
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .vaultDidLock)) { _ in
+            showingGuideAlert = false
+        }
+        .alert(String(localized: "隐私与安全说明"), isPresented: $showingGuideAlert) {
+            Button(String(localized: "知道了"), role: .cancel) {
+                privacySettingsGuideShown = true
+            }
+        } message: {
+            #if targetEnvironment(macCatalyst)
+            Text(String(localized: "• 防窥与导入清理：截屏后自动锁定、录屏或投屏时隐藏内容，导入后可删除系统相册原图。\n• 安全预览模式：开启强加密媒体库，隐藏缩略图并仅在内存中解密预览。\n• 密码管理：修改空间密码、开启生物识别，或设置输入即清空全部数据的胁迫密码。\n• 空间管理：创建独立第二空间、设置生物识别平时与分时段进入的空间，或验证密码后删除当前空间。"))
+            #else
+            Text(String(localized: "• 防窥与导入清理：截屏、翻转朝下或合上屏幕后自动锁定，录屏或投屏时隐藏内容，导入后可删除系统相册原图。\n• 伪装 App 为相机：图标固定为相机，打开即真相机，连点顶部“照片 / 视频” 3 次进入解锁页。\n• 安全预览模式：开启强加密媒体库，隐藏缩略图并仅在内存中解密预览。\n• 密码管理：修改空间密码、开启生物识别，或设置输入即清空全部数据的胁迫密码。\n• 空间管理：创建独立第二空间、设置生物识别（支持分时段与内外屏）与控制中心进入空间，或验证密码后删除当前空间。"))
+            #endif
+        }
     }
 }
 
@@ -281,13 +309,21 @@ private struct PasswordSettingsView: View {
 
 private struct SpaceSettingsView: View {
     @ObservedObject var session: AppSessionViewModel
+    #if !targetEnvironment(macCatalyst)
+    @State private var controlCenterTargetSpace: QuickEntryTargetSpace = QuickEntrySettingsStore.controlCenterTargetSpace()
+    #endif
     @State private var biometricSettings = BiometricUnlockSettings.load()
-    @State private var savingSensitiveSettings = false
     @State private var primarySpaceName = ""
     @State private var secondarySpaceName = ""
     @State private var completionAlert: SettingsCompletionAlert?
     @State private var showingDirectSecondSpaceSetup = false
     @State private var showingSpaceNameEditor = false
+    @State private var showingDeleteSpacePasscodePrompt = false
+    @State private var deleteSpacePasscode = ""
+    @State private var verifiedDeletePasscode: String?
+    @State private var pendingDeletePasscodeError: String?
+    @State private var showingDeleteSpaceConfirmationAlert = false
+    @State private var isDeletingSpace = false
 
     var body: some View {
         Group {
@@ -338,14 +374,14 @@ private struct SpaceSettingsView: View {
                 }
             }
 
-            if session.isBiometricUnlockEnabled {
+            if session.isBiometricUnlockEnabled && hasSecondSpace {
                 MacSettingsSection(session.biometricDisplayName) {
                     HStack {
-                        Text(String.localizedStringWithFormat(String(localized: "%@ 模式"), session.biometricDisplayName))
+                        Text(biometricSettings.mode == .scheduled ? String(localized: "平时解锁空间") : String(localized: "默认解锁空间"))
                         Spacer()
-                        Picker(String.localizedStringWithFormat(String(localized: "%@ 模式"), session.biometricDisplayName), selection: $biometricSettings.mode) {
-                            ForEach(BiometricUnlockMode.allCases) { mode in
-                                Text(mode.title).tag(mode)
+                        Picker(biometricSettings.mode == .scheduled ? String(localized: "平时解锁空间") : String(localized: "默认解锁空间"), selection: manualSpaceBinding) {
+                            ForEach(availableSpaces) { space in
+                                Text(session.displayName(for: space)).tag(space)
                             }
                         }
                         .labelsHidden()
@@ -353,59 +389,106 @@ private struct SpaceSettingsView: View {
 
                     Divider()
 
-                    if biometricSettings.mode == .manual {
-                        HStack {
-                            Text(String(localized: "默认解锁空间"))
-                            Spacer()
-                            Picker(String(localized: "默认解锁空间"), selection: $biometricSettings.manualSpace) {
-                                ForEach(availableSpaces) { space in
-                                    Text(session.displayName(for: space)).tag(space)
-                                }
-                            }
-                            .labelsHidden()
-                        }
-                    } else {
-                        HStack {
-                            Text(String(localized: "时段内解锁空间"))
-                            Spacer()
-                            Picker(String(localized: "时段内解锁空间"), selection: $biometricSettings.scheduledPrimarySpace) {
-                                ForEach(availableSpaces) { space in
-                                    Text(session.displayName(for: space)).tag(space)
-                                }
-                            }
-                            .labelsHidden()
-                        }
-
-                        Divider()
-
-                        HStack {
-                            Text(String(localized: "开始时间"))
-                            Spacer()
-                            DatePicker(String(localized: "开始时间"), selection: scheduleStartBinding, displayedComponents: .hourAndMinute)
-                                .labelsHidden()
-                        }
-
-                        Divider()
-
-                        HStack {
-                            Text(String(localized: "结束时间"))
-                            Spacer()
-                            DatePicker(String(localized: "结束时间"), selection: scheduleEndBinding, displayedComponents: .hourAndMinute)
-                                .labelsHidden()
-                        }
-                    }
-
-                    Divider()
-
-                    MacSettingsActionRow(
-                        String.localizedStringWithFormat(String(localized: "验证身份并保存 %@ 设置"), session.biometricDisplayName),
-                        buttonTitle: savingSensitiveSettings ? String(localized: "正在验证...") : String(localized: "保存"),
-                        isDisabled: savingSensitiveSettings,
-                        action: saveBiometricSettings
-                    )
+                    MacSettingsToggleRow(String(localized: "分时段解锁"), isOn: scheduledModeBinding)
                 }
                 .controlSize(.small)
                 .pickerStyle(.menu)
+
+                if biometricSettings.mode == .scheduled {
+                    ForEach(Array(biometricSettings.scheduleRules.enumerated()), id: \.element.id) { index, rule in
+                        let isLastRule = index == biometricSettings.scheduleRules.count - 1
+                        let showFooterHere = isLastRule && biometricSettings.scheduleRules.count >= BiometricUnlockSettings.maxScheduleRulesCount
+                        MacSettingsSection(
+                            biometricSettings.scheduleRules.count > 1
+                                ? String.localizedStringWithFormat(String(localized: "时间段 %lld"), Int64(index + 1))
+                                : String(localized: "指定时间段"),
+                            footer: showFooterHere ? scheduleFooterSummary : nil
+                        ) {
+                            NavigationLink {
+                                BiometricScheduleWeekdaysView(weekdays: weekdaysBinding(for: rule.id))
+                            } label: {
+                                HStack {
+                                    Text(String(localized: "重复"))
+                                    Spacer()
+                                    Text(BiometricWeekday.summary(for: rule.weekdays))
+                                        .foregroundStyle(.secondary)
+                                    Image(systemName: "chevron.right")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+
+                            Divider()
+
+                            HStack {
+                                Text(String(localized: "开始时间"))
+                                Spacer()
+                                DatePicker(String(localized: "开始时间"), selection: startDateBinding(for: rule.id), displayedComponents: .hourAndMinute)
+                                    .labelsHidden()
+                            }
+
+                            Divider()
+
+                            HStack {
+                                Text(String(localized: "结束时间"))
+                                Spacer()
+                                DatePicker(String(localized: "结束时间"), selection: endDateBinding(for: rule.id), displayedComponents: .hourAndMinute)
+                                    .labelsHidden()
+                            }
+
+                            Divider()
+
+                            HStack {
+                                Text(String(localized: "解锁进入"))
+                                Spacer()
+                                Picker(String(localized: "解锁进入"), selection: ruleOuterSpaceBinding(for: rule.id)) {
+                                    ForEach(availableSpaces) { space in
+                                        Text(session.displayName(for: space)).tag(space)
+                                    }
+                                }
+                                .labelsHidden()
+                            }
+
+                            if biometricSettings.scheduleRules.count > 1 {
+                                Divider()
+
+                                MacSettingsActionRow(
+                                    String(localized: "删除时间段"),
+                                    buttonTitle: String(localized: "删除"),
+                                    role: .destructive
+                                ) {
+                                    deleteScheduleRule(id: rule.id)
+                                }
+                            }
+                        }
+                        .controlSize(.small)
+                        .pickerStyle(.menu)
+                    }
+
+                    if biometricSettings.scheduleRules.count < BiometricUnlockSettings.maxScheduleRulesCount {
+                        MacSettingsSection(footer: scheduleFooterSummary) {
+                            MacSettingsActionRow(
+                                String(localized: "添加时间段"),
+                                buttonTitle: String(localized: "添加")
+                            ) {
+                                addScheduleRule()
+                            }
+                        }
+                    }
+                }
+            }
+
+            MacSettingsSection(footer: deleteCurrentSpaceFooter) {
+                MacSettingsActionRow(
+                    String(localized: "删除当前空间"),
+                    buttonTitle: String(localized: "删除"),
+                    role: .destructive,
+                    isDisabled: isDeletingSpace
+                ) {
+                    beginDeleteCurrentSpace()
+                }
             }
         }
         #else
@@ -443,38 +526,120 @@ private struct SpaceSettingsView: View {
                 }
             }
 
-            if session.isBiometricUnlockEnabled {
+            if session.isBiometricUnlockEnabled && hasSecondSpace {
                 Section {
-                    Picker(String.localizedStringWithFormat(String(localized: "%@ 模式"), session.biometricDisplayName), selection: $biometricSettings.mode) {
-                        ForEach(BiometricUnlockMode.allCases) { mode in
-                            Text(mode.title).tag(mode)
-                        }
+                    if showsDisplaySplit {
+                        Toggle(String(localized: "区分内外屏"), isOn: splitByDisplayBinding)
                     }
 
-                    if biometricSettings.mode == .manual {
-                        Picker(String(localized: "默认解锁空间"), selection: $biometricSettings.manualSpace) {
+                    if showsDisplaySplit && biometricSettings.splitByDisplay {
+                        Picker(biometricSettings.mode == .scheduled ? String(localized: "平时外屏") : String(localized: "外屏"), selection: manualSpaceBinding) {
+                            ForEach(availableSpaces) { space in
+                                Text(session.displayName(for: space)).tag(space)
+                            }
+                        }
+
+                        Picker(biometricSettings.mode == .scheduled ? String(localized: "平时内屏") : String(localized: "内屏"), selection: manualInnerSpaceBinding) {
                             ForEach(availableSpaces) { space in
                                 Text(session.displayName(for: space)).tag(space)
                             }
                         }
                     } else {
-                        Picker(String(localized: "时段内解锁空间"), selection: $biometricSettings.scheduledPrimarySpace) {
+                        Picker(biometricSettings.mode == .scheduled ? String(localized: "平时解锁空间") : String(localized: "默认解锁空间"), selection: manualSpaceBinding) {
                             ForEach(availableSpaces) { space in
                                 Text(session.displayName(for: space)).tag(space)
                             }
                         }
-
-                        DatePicker(String(localized: "开始时间"), selection: scheduleStartBinding, displayedComponents: .hourAndMinute)
-                        DatePicker(String(localized: "结束时间"), selection: scheduleEndBinding, displayedComponents: .hourAndMinute)
                     }
 
-                    Button(savingSensitiveSettings ? String(localized: "正在验证...") : String.localizedStringWithFormat(String(localized: "验证身份并保存 %@ 设置"), session.biometricDisplayName)) {
-                        saveBiometricSettings()
-                    }
-                    .disabled(savingSensitiveSettings)
+                    Toggle(String(localized: "分时段解锁"), isOn: scheduledModeBinding)
                 } header: {
                     Text(session.biometricDisplayName)
+                } footer: {
+                    if let summary = nonScheduledDisplaySplitFooterSummary {
+                        Text(summary)
+                    }
                 }
+
+                if biometricSettings.mode == .scheduled {
+                    ForEach(Array(biometricSettings.scheduleRules.enumerated()), id: \.element.id) { index, rule in
+                        let isLastRule = index == biometricSettings.scheduleRules.count - 1
+                        let showFooterHere = isLastRule && biometricSettings.scheduleRules.count >= BiometricUnlockSettings.maxScheduleRulesCount
+                        Section {
+                            NavigationLink {
+                                BiometricScheduleWeekdaysView(weekdays: weekdaysBinding(for: rule.id))
+                            } label: {
+                                LabeledContent(String(localized: "重复"), value: BiometricWeekday.summary(for: rule.weekdays))
+                            }
+
+                            DatePicker(String(localized: "开始时间"), selection: startDateBinding(for: rule.id), displayedComponents: .hourAndMinute)
+                            DatePicker(String(localized: "结束时间"), selection: endDateBinding(for: rule.id), displayedComponents: .hourAndMinute)
+
+                            if showsDisplaySplit && biometricSettings.splitByDisplay {
+                                Picker(String(localized: "外屏"), selection: ruleOuterSpaceBinding(for: rule.id)) {
+                                    ForEach(availableSpaces) { space in
+                                        Text(session.displayName(for: space)).tag(space)
+                                    }
+                                }
+
+                                Picker(String(localized: "内屏"), selection: ruleInnerSpaceBinding(for: rule.id)) {
+                                    ForEach(availableSpaces) { space in
+                                        Text(session.displayName(for: space)).tag(space)
+                                    }
+                                }
+                            } else {
+                                Picker(String(localized: "解锁进入"), selection: ruleOuterSpaceBinding(for: rule.id)) {
+                                    ForEach(availableSpaces) { space in
+                                        Text(session.displayName(for: space)).tag(space)
+                                    }
+                                }
+                            }
+
+                            if biometricSettings.scheduleRules.count > 1 {
+                                Button(String(localized: "删除时间段"), role: .destructive) {
+                                    deleteScheduleRule(id: rule.id)
+                                }
+                            }
+                        } header: {
+                            if biometricSettings.scheduleRules.count > 1 {
+                                Text(String.localizedStringWithFormat(String(localized: "时间段 %lld"), Int64(index + 1)))
+                            } else {
+                                Text(String(localized: "指定时间段"))
+                            }
+                        } footer: {
+                            if showFooterHere {
+                                Text(scheduleFooterSummary)
+                            }
+                        }
+                    }
+
+                    if biometricSettings.scheduleRules.count < BiometricUnlockSettings.maxScheduleRulesCount {
+                        Section {
+                            Button(String(localized: "添加时间段")) {
+                                addScheduleRule()
+                            }
+                        } footer: {
+                            Text(scheduleFooterSummary)
+                        }
+                    }
+                }
+            }
+
+            Section {
+                Picker(String(localized: "控制中心进入空间"), selection: controlCenterTargetSpaceBinding) {
+                    ForEach(availableControlCenterTargets) { target in
+                        Text(controlCenterTargetTitle(for: target)).tag(target)
+                    }
+                }
+            }
+
+            Section {
+                Button(String(localized: "删除当前空间"), role: .destructive) {
+                    beginDeleteCurrentSpace()
+                }
+                .disabled(isDeletingSpace)
+            } footer: {
+                Text(deleteCurrentSpaceFooter)
             }
         }
         .listStyle(.insetGrouped)
@@ -486,6 +651,13 @@ private struct SpaceSettingsView: View {
         .onAppear {
             reloadSpaceSettingsState()
         }
+        .onReceive(NotificationCenter.default.publisher(for: .vaultDidLock)) { _ in
+            deleteSpacePasscode = ""
+            verifiedDeletePasscode = nil
+            pendingDeletePasscodeError = nil
+            showingDeleteSpacePasscodePrompt = false
+            showingDeleteSpaceConfirmationAlert = false
+        }
         .sheet(isPresented: $showingDirectSecondSpaceSetup) {
             NavigationStack {
                 SecondSpaceSetupView(session: session) {
@@ -494,6 +666,20 @@ private struct SpaceSettingsView: View {
                     completionAlert = SettingsCompletionAlert(message: String(localized: "第二空间创建完成"))
                 }
             }
+        }
+        .sheet(isPresented: $showingDeleteSpacePasscodePrompt, onDismiss: handleDeletePasscodeSheetDismissed) {
+            SettingsPasscodePromptView(
+                title: String(localized: "验证密码"),
+                message: String(localized: "请输入当前空间的密码以继续。"),
+                kind: currentSpacePasscodeKind,
+                passcode: $deleteSpacePasscode,
+                onCancel: {
+                    deleteSpacePasscode = ""
+                },
+                onConfirm: {
+                    verifyPasscodeForSpaceDeletion()
+                }
+            )
         }
         .fullScreenCover(isPresented: $showingSpaceNameEditor) {
             NavigationStack {
@@ -508,6 +694,16 @@ private struct SpaceSettingsView: View {
                 }
             }
         }
+        .alert(deleteSpaceAlertTitle, isPresented: $showingDeleteSpaceConfirmationAlert) {
+            Button(String(localized: "取消"), role: .cancel) {
+                verifiedDeletePasscode = nil
+            }
+            Button(String(localized: "删除"), role: .destructive) {
+                executeDeleteCurrentSpace()
+            }
+        } message: {
+            Text(deleteSpaceAlertMessage)
+        }
         .alert(item: $completionAlert) { alert in
             Alert(title: Text(alert.message), dismissButton: .default(Text(String(localized: "知道了"))))
         }
@@ -517,67 +713,421 @@ private struct SpaceSettingsView: View {
         VaultSpaceKind.allCases.filter { session.isPasscodeConfigured(for: $0) }
     }
 
+    #if !targetEnvironment(macCatalyst)
+    private var availableControlCenterTargets: [QuickEntryTargetSpace] {
+        session.isPasscodeConfigured(for: .spaceB)
+            ? [.followDefault, .spaceA, .spaceB]
+            : [.followDefault, .spaceA]
+    }
+
+    private var controlCenterTargetSpaceBinding: Binding<QuickEntryTargetSpace> {
+        Binding(
+            get: {
+                availableControlCenterTargets.contains(controlCenterTargetSpace)
+                    ? controlCenterTargetSpace
+                    : .followDefault
+            },
+            set: { newValue in
+                controlCenterTargetSpace = newValue
+                QuickEntrySettingsStore.setControlCenterTargetSpace(newValue)
+            }
+        )
+    }
+
+    private func controlCenterTargetTitle(for target: QuickEntryTargetSpace) -> String {
+        switch target {
+        case .followDefault:
+            return String(localized: "跟随默认解锁设置")
+        case .spaceA:
+            return session.displayName(for: .spaceA)
+        case .spaceB:
+            return session.displayName(for: .spaceB)
+        }
+    }
+    #endif
+
     private var currentSpace: VaultSpaceKind {
         session.activeSpace ?? .spaceA
     }
 
-    private var scheduleStartBinding: Binding<Date> {
-        Binding(
-            get: { dateFromMinutes(biometricSettings.scheduleStartMinutes) },
-            set: { biometricSettings = BiometricUnlockSettings(
-                mode: biometricSettings.mode,
-                manualSpace: biometricSettings.manualSpace,
-                scheduledPrimarySpace: biometricSettings.scheduledPrimarySpace,
-                scheduleStartMinutes: minutesFromDate($0),
-                scheduleEndMinutes: biometricSettings.scheduleEndMinutes
-            ) }
+    private var hasSecondSpace: Bool {
+        session.isPasscodeConfigured(for: .spaceB)
+    }
+
+    private var currentSpacePasscodeKind: AppPasscodeKind {
+        session.configuredPasscodeKind(for: currentSpace) ?? .fourDigits
+    }
+
+    private var deleteCurrentSpaceFooter: String {
+        if hasSecondSpace {
+            return String(localized: "删除当前空间全部内容，剩余空间保留为主要空间。")
+        }
+        return String(localized: "删除当前空间全部内容，并回到初始设置。")
+    }
+
+    private var deleteSpaceAlertTitle: String {
+        String.localizedStringWithFormat(
+            String(localized: "删除“%@”？"),
+            session.displayName(for: currentSpace)
         )
     }
 
-    private var scheduleEndBinding: Binding<Date> {
+    private var deleteSpaceAlertMessage: String {
+        if hasSecondSpace {
+            return String(localized: "操作不可恢复。当前空间的全部内容将被永久删除，剩余空间保留为主要空间。")
+        }
+        return String(localized: "操作不可恢复。当前空间的全部内容将被永久删除，应用回到初始设置。")
+    }
+
+    private func beginDeleteCurrentSpace() {
+        deleteSpacePasscode = ""
+        verifiedDeletePasscode = nil
+        pendingDeletePasscodeError = nil
+        showingDeleteSpacePasscodePrompt = true
+    }
+
+    private func verifyPasscodeForSpaceDeletion() {
+        let enteredPasscode = deleteSpacePasscode
+        deleteSpacePasscode = ""
+        let result = session.validatePasscode(enteredPasscode, for: currentSpace)
+        switch result {
+        case .success:
+            verifiedDeletePasscode = enteredPasscode
+            pendingDeletePasscodeError = nil
+        case .failure:
+            verifiedDeletePasscode = nil
+            pendingDeletePasscodeError = String(localized: "密码错误")
+        }
+    }
+
+    private func handleDeletePasscodeSheetDismissed() {
+        if verifiedDeletePasscode != nil {
+            showingDeleteSpaceConfirmationAlert = true
+        } else if let error = pendingDeletePasscodeError {
+            pendingDeletePasscodeError = nil
+            completionAlert = SettingsCompletionAlert(message: error)
+        }
+    }
+
+    private func executeDeleteCurrentSpace() {
+        guard !isDeletingSpace, let passcode = verifiedDeletePasscode else { return }
+        verifiedDeletePasscode = nil
+        let targetSpace = currentSpace
+        isDeletingSpace = true
+        Task { @MainActor in
+            let result = await session.deleteSpace(targetSpace, verifyingPasscode: passcode)
+            isDeletingSpace = false
+            if case let .failure(message) = result {
+                completionAlert = SettingsCompletionAlert(message: message)
+            }
+        }
+    }
+
+    private var showsDisplaySplit: Bool {
+        #if targetEnvironment(macCatalyst)
+        false
+        #else
+        session.hasDeviceHinge
+        #endif
+    }
+
+    private var splitByDisplayBinding: Binding<Bool> {
         Binding(
-            get: { dateFromMinutes(biometricSettings.scheduleEndMinutes) },
-            set: { biometricSettings = BiometricUnlockSettings(
-                mode: biometricSettings.mode,
-                manualSpace: biometricSettings.manualSpace,
-                scheduledPrimarySpace: biometricSettings.scheduledPrimarySpace,
-                scheduleStartMinutes: biometricSettings.scheduleStartMinutes,
-                scheduleEndMinutes: minutesFromDate($0)
-            ) }
+            get: { biometricSettings.splitByDisplay },
+            set: { newValue in
+                withAnimation {
+                    updateBiometricSettings { settings in
+                        let wasEnabled = settings.splitByDisplay
+                        settings.splitByDisplay = newValue
+                        if newValue && !wasEnabled && settings.manualInnerSpace == settings.manualSpace {
+                            settings.manualInnerSpace = settings.manualSpace == .spaceA ? .spaceB : .spaceA
+                        }
+                    }
+                }
+            }
         )
+    }
+
+    private var scheduledModeBinding: Binding<Bool> {
+        Binding(
+            get: { biometricSettings.mode == .scheduled },
+            set: { newValue in
+                withAnimation {
+                    updateBiometricSettings { settings in
+                        settings.mode = newValue ? .scheduled : .manual
+                        if newValue && settings.scheduleRules.isEmpty {
+                            let defaultTarget: VaultSpaceKind = settings.manualSpace == .spaceA ? .spaceB : .spaceA
+                            settings.scheduleRules = [
+                                BiometricScheduleRule(
+                                    weekdays: BiometricWeekday.allDays,
+                                    startMinutes: 21 * 60,
+                                    endMinutes: 8 * 60,
+                                    outerSpace: settings.splitByDisplay ? settings.manualSpace : defaultTarget,
+                                    innerSpace: settings.splitByDisplay ? settings.manualSpace : defaultTarget
+                                )
+                            ]
+                        }
+                    }
+                }
+            }
+        )
+    }
+
+    private var manualSpaceBinding: Binding<VaultSpaceKind> {
+        Binding(
+            get: { biometricSettings.manualSpace },
+            set: { newValue in
+                updateBiometricSettings { settings in
+                    settings.manualSpace = newValue
+                }
+            }
+        )
+    }
+
+    private var manualInnerSpaceBinding: Binding<VaultSpaceKind> {
+        Binding(
+            get: { biometricSettings.manualInnerSpace },
+            set: { newValue in
+                updateBiometricSettings { settings in
+                    settings.manualInnerSpace = newValue
+                }
+            }
+        )
+    }
+
+    private func weekdaysBinding(for ruleID: UUID) -> Binding<Set<BiometricWeekday>> {
+        Binding(
+            get: {
+                biometricSettings.scheduleRules.first(where: { $0.id == ruleID })?.weekdays ?? BiometricWeekday.allDays
+            },
+            set: { newValue in
+                updateScheduleRule(id: ruleID) { rule in
+                    rule.weekdays = newValue.isEmpty ? BiometricWeekday.allDays : newValue
+                }
+            }
+        )
+    }
+
+    private func startDateBinding(for ruleID: UUID) -> Binding<Date> {
+        Binding(
+            get: {
+                let minutes = biometricSettings.scheduleRules.first(where: { $0.id == ruleID })?.startMinutes ?? 21 * 60
+                return dateFromMinutes(minutes)
+            },
+            set: { newDate in
+                updateScheduleRule(id: ruleID) { rule in
+                    rule.startMinutes = minutesFromDate(newDate)
+                }
+            }
+        )
+    }
+
+    private func endDateBinding(for ruleID: UUID) -> Binding<Date> {
+        Binding(
+            get: {
+                let minutes = biometricSettings.scheduleRules.first(where: { $0.id == ruleID })?.endMinutes ?? 8 * 60
+                return dateFromMinutes(minutes)
+            },
+            set: { newDate in
+                updateScheduleRule(id: ruleID) { rule in
+                    rule.endMinutes = minutesFromDate(newDate)
+                }
+            }
+        )
+    }
+
+    private func ruleOuterSpaceBinding(for ruleID: UUID) -> Binding<VaultSpaceKind> {
+        Binding(
+            get: {
+                biometricSettings.scheduleRules.first(where: { $0.id == ruleID })?.outerSpace ?? .spaceB
+            },
+            set: { newValue in
+                updateScheduleRule(id: ruleID) { rule in
+                    rule.outerSpace = newValue
+                    if !(showsDisplaySplit && biometricSettings.splitByDisplay) {
+                        rule.innerSpace = newValue
+                    }
+                }
+            }
+        )
+    }
+
+    private func ruleInnerSpaceBinding(for ruleID: UUID) -> Binding<VaultSpaceKind> {
+        Binding(
+            get: {
+                biometricSettings.scheduleRules.first(where: { $0.id == ruleID })?.innerSpace ?? .spaceB
+            },
+            set: { newValue in
+                updateScheduleRule(id: ruleID) { rule in
+                    rule.innerSpace = newValue
+                }
+            }
+        )
+    }
+
+    private func addScheduleRule() {
+        guard biometricSettings.scheduleRules.count < BiometricUnlockSettings.maxScheduleRulesCount else { return }
+        withAnimation {
+            updateBiometricSettings { settings in
+                let defaultWeekdays: Set<BiometricWeekday> = settings.scheduleRules.contains(where: { $0.weekdays == BiometricWeekday.allDays })
+                    ? BiometricWeekday.weekdaysOnly
+                    : BiometricWeekday.allDays
+                let defaultOuter: VaultSpaceKind = settings.splitByDisplay
+                    ? settings.manualSpace
+                    : (settings.manualSpace == .spaceA ? .spaceB : .spaceA)
+                let defaultInner: VaultSpaceKind = settings.splitByDisplay
+                    ? settings.manualSpace
+                    : defaultOuter
+                settings.scheduleRules.append(
+                    BiometricScheduleRule(
+                        weekdays: defaultWeekdays,
+                        startMinutes: 9 * 60,
+                        endMinutes: 18 * 60,
+                        outerSpace: defaultOuter,
+                        innerSpace: defaultInner
+                    )
+                )
+            }
+        }
+    }
+
+    private func deleteScheduleRule(id: UUID) {
+        guard biometricSettings.scheduleRules.count > 1 else { return }
+        withAnimation {
+            updateBiometricSettings { settings in
+                settings.scheduleRules.removeAll { $0.id == id }
+            }
+        }
+    }
+
+    private func updateScheduleRule(id: UUID, _ mutate: (inout BiometricScheduleRule) -> Void) {
+        updateBiometricSettings { settings in
+            guard let index = settings.scheduleRules.firstIndex(where: { $0.id == id }) else { return }
+            mutate(&settings.scheduleRules[index])
+        }
+    }
+
+    private func updateBiometricSettings(_ mutate: (inout BiometricUnlockSettings) -> Void) {
+        var updated = biometricSettings
+        mutate(&updated)
+        let adjusted = adjustedBiometricSettings(updated)
+        biometricSettings = adjusted
+        adjusted.save()
+    }
+
+    private var nonScheduledDisplaySplitFooterSummary: String? {
+        guard biometricSettings.mode == .manual, showsDisplaySplit, biometricSettings.splitByDisplay else {
+            return nil
+        }
+        let outerName = session.displayName(for: biometricSettings.manualSpace)
+        let innerName = session.displayName(for: biometricSettings.manualInnerSpace)
+        if biometricSettings.manualSpace == biometricSettings.manualInnerSpace {
+            return String.localizedStringWithFormat(
+                String(localized: "外屏与内屏均进入%@。"),
+                outerName
+            )
+        }
+        return String.localizedStringWithFormat(
+            String(localized: "合上使用外屏时进入%@，展开使用内屏时进入%@。"),
+            outerName,
+            innerName
+        )
+    }
+
+    private var scheduleFooterSummary: String {
+        if biometricSettings.scheduleRules.count > 1 {
+            return String(localized: "按从上到下的顺序匹配首个符合的时间段，其余时间按平时设置解锁。")
+        }
+
+        guard let rule = biometricSettings.scheduleRules.first else {
+            return ""
+        }
+
+        let weekdaySummary = BiometricWeekday.summary(for: rule.weekdays)
+        let timeRange = formattedTimeRange(startMinutes: rule.startMinutes, endMinutes: rule.endMinutes)
+
+        if showsDisplaySplit && biometricSettings.splitByDisplay {
+            let ruleOutcome = displayOutcomeDescription(outer: rule.outerSpace, inner: rule.innerSpace)
+            let defaultOutcome = displayOutcomeDescription(outer: biometricSettings.manualSpace, inner: biometricSettings.manualInnerSpace)
+            return String.localizedStringWithFormat(
+                String(localized: "%@ %@ %@；其余时间%@。"),
+                weekdaySummary,
+                timeRange,
+                ruleOutcome,
+                defaultOutcome
+            )
+        }
+
+        return String.localizedStringWithFormat(
+            String(localized: "%@ %@ 进入%@，其余时间进入%@。"),
+            weekdaySummary,
+            timeRange,
+            session.displayName(for: rule.outerSpace),
+            session.displayName(for: biometricSettings.manualSpace)
+        )
+    }
+
+    private func displayOutcomeDescription(outer: VaultSpaceKind, inner: VaultSpaceKind) -> String {
+        let outerName = session.displayName(for: outer)
+        let innerName = session.displayName(for: inner)
+        if outer == inner {
+            return String.localizedStringWithFormat(
+                String(localized: "外屏与内屏均进入%@"),
+                outerName
+            )
+        }
+        return String.localizedStringWithFormat(
+            String(localized: "外屏进入%@、内屏进入%@"),
+            outerName,
+            innerName
+        )
+    }
+
+    private func formattedTimeRange(startMinutes: Int, endMinutes: Int) -> String {
+        let startText = formattedMinutes(startMinutes)
+        let endText = formattedMinutes(endMinutes)
+        if startMinutes > endMinutes {
+            return String.localizedStringWithFormat(
+                String(localized: "%@ 至次日 %@"),
+                startText,
+                endText
+            )
+        }
+        return "\(startText)–\(endText)"
+    }
+
+    private func formattedMinutes(_ minutes: Int) -> String {
+        let clamped = ((minutes % (24 * 60)) + (24 * 60)) % (24 * 60)
+        return String(format: "%02d:%02d", clamped / 60, clamped % 60)
     }
 
     private func reloadSpaceSettingsState() {
         biometricSettings = adjustedBiometricSettings(BiometricUnlockSettings.load())
         primarySpaceName = session.displayName(for: .spaceA)
         secondarySpaceName = session.displayName(for: .spaceB)
-    }
-
-    private func saveBiometricSettings() {
-        savingSensitiveSettings = true
-
-        session.authenticateOwner(reason: String.localizedStringWithFormat(String(localized: "修改 %@ 解锁设置"), session.biometricDisplayName)) { success in
-            savingSensitiveSettings = false
-            if success {
-                let adjusted = adjustedBiometricSettings(biometricSettings)
-                biometricSettings = adjusted
-                adjusted.save()
-                completionAlert = SettingsCompletionAlert(message: String.localizedStringWithFormat(String(localized: "%@ 设置已更新"), session.biometricDisplayName))
-            } else {
-                biometricSettings = adjustedBiometricSettings(BiometricUnlockSettings.load())
-                completionAlert = SettingsCompletionAlert(message: String(localized: "身份验证未通过，设置没有变更。"))
-            }
-        }
+        #if !targetEnvironment(macCatalyst)
+        controlCenterTargetSpace = QuickEntrySettingsStore.controlCenterTargetSpace()
+        #endif
     }
 
     private func adjustedBiometricSettings(_ settings: BiometricUnlockSettings) -> BiometricUnlockSettings {
         guard availableSpaces.contains(.spaceB) else {
+            let resetRules = settings.scheduleRules.map { rule in
+                BiometricScheduleRule(
+                    id: rule.id,
+                    weekdays: rule.weekdays,
+                    startMinutes: rule.startMinutes,
+                    endMinutes: rule.endMinutes,
+                    outerSpace: .spaceA,
+                    innerSpace: .spaceA
+                )
+            }
             return BiometricUnlockSettings(
-                mode: settings.mode,
+                mode: .manual,
                 manualSpace: .spaceA,
-                scheduledPrimarySpace: .spaceA,
-                scheduleStartMinutes: settings.scheduleStartMinutes,
-                scheduleEndMinutes: settings.scheduleEndMinutes
+                manualInnerSpace: .spaceA,
+                splitByDisplay: false,
+                scheduleRules: resetRules
             )
         }
         return settings
@@ -593,6 +1143,69 @@ private struct SpaceSettingsView: View {
     private func minutesFromDate(_ date: Date) -> Int {
         let components = Calendar.current.dateComponents([.hour, .minute], from: date)
         return (components.hour ?? 0) * 60 + (components.minute ?? 0)
+    }
+}
+
+private struct BiometricScheduleWeekdaysView: View {
+    @Binding var weekdays: Set<BiometricWeekday>
+
+    var body: some View {
+        Group {
+            #if targetEnvironment(macCatalyst)
+            MacSettingsPageContainer {
+                MacSettingsSection {
+                    ForEach(Array(BiometricWeekday.allCases.enumerated()), id: \.element.id) { index, day in
+                        if index > 0 {
+                            Divider()
+                        }
+                        weekdayRow(day)
+                    }
+                }
+            }
+            #else
+            List {
+                Section {
+                    ForEach(BiometricWeekday.allCases) { day in
+                        weekdayRow(day)
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            #endif
+        }
+        .navigationTitle(String(localized: "重复"))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func weekdayRow(_ day: BiometricWeekday) -> some View {
+        let isSelected = weekdays.contains(day)
+        return Button {
+            toggleWeekday(day)
+        } label: {
+            HStack {
+                Text(day.fullTitle)
+                    .foregroundStyle(.primary)
+                Spacer()
+                if isSelected {
+                    Image(systemName: "checkmark")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(.tint)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func toggleWeekday(_ day: BiometricWeekday) {
+        var updated = weekdays
+        if updated.contains(day) {
+            guard updated.count > 1 else { return }
+            updated.remove(day)
+        } else {
+            updated.insert(day)
+        }
+        weekdays = updated
     }
 }
 

@@ -27,6 +27,7 @@ private struct PendingMediaOperation: Identifiable {
 
 struct AlbumDetailView: View {
     @ObservedObject var viewModel: MediaLibraryViewModel
+    @ObservedObject private var subscriptionManager = SubscriptionManager.shared
     let albumID: UUID
     var searchesWholeSpace = false
     var searchFocusRequest: UUID? = nil
@@ -45,6 +46,7 @@ struct AlbumDetailView: View {
         sharedSearchQuery ?? $localSearchQuery
     }
     @State private var showingSearchFilters = false
+    @State private var isAlbumSearchPresented = false
     @State private var matchingItems: [VaultItem] = []
     @State private var searchIsAvailable = true
     @State private var isSearching = false
@@ -111,11 +113,19 @@ struct AlbumDetailView: View {
 
     private var usesSearchResults: Bool { searchesWholeSpace || searchQuery.isActive }
 
+    private var usesToolbarSearchButton: Bool {
+        #if targetEnvironment(macCatalyst)
+        false
+        #else
+        sharedSearchQuery == nil && !searchesWholeSpace
+        #endif
+    }
+
     private var searchFieldPlacement: SearchFieldPlacement {
         #if targetEnvironment(macCatalyst)
         .toolbar
         #else
-        horizontalSizeClass == .regular ? .toolbar : .navigationBarDrawer(displayMode: .always)
+        .navigationBarDrawer(displayMode: .always)
         #endif
     }
 
@@ -201,13 +211,27 @@ struct AlbumDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .modifier(MediaSearchFieldStyle(
             text: searchQueryBinding.text,
+            isPresented: $isAlbumSearchPresented,
+            usesExplicitPresentation: usesToolbarSearchButton,
             placement: searchFieldPlacement,
             prompt: searchesWholeSpace ? String(localized: "搜索照片、视频和相册") : String(localized: "在此相册中搜索"),
             focus: $searchFocused,
             isEnabled: sharedSearchQuery == nil && !isSelecting
         ))
+        .task(id: isAlbumSearchPresented) {
+            guard isAlbumSearchPresented, searchIsAvailable else { return }
+            await Task.yield()
+            guard !Task.isCancelled, isAlbumSearchPresented, searchIsAvailable else { return }
+            searchFocused = true
+        }
         .onChange(of: searchFocusRequest, initial: true) { _, request in
-            if request != nil && searchIsAvailable && automaticallyFocusesSearch { searchFocused = true }
+            if request != nil && searchIsAvailable && automaticallyFocusesSearch {
+                if usesToolbarSearchButton {
+                    isAlbumSearchPresented = true
+                } else {
+                    searchFocused = true
+                }
+            }
         }
         .task {
             if searchesWholeSpace && !hasFocusedSearch && !searchQuery.isActive {
@@ -249,6 +273,7 @@ struct AlbumDetailView: View {
             isSearching = false
             searchQuery = MediaSearchQuery()
             searchFocused = false
+            isAlbumSearchPresented = false
             showingSearchFilters = false
             previewSelection = nil
             photoPreviewItemID = nil
@@ -395,6 +420,15 @@ struct AlbumDetailView: View {
                     Label(searchesWholeSpace && !searchQuery.isActive ? String(localized: "搜索当前空间") : (usesSearchResults ? String(localized: "未找到结果") : String(localized: "暂无内容")), systemImage: usesSearchResults ? "magnifyingglass" : "photo.on.rectangle.angled")
                 } description: {
                     Text(searchesWholeSpace && !searchQuery.isActive ? String(localized: "输入名称，或使用筛选查找照片与视频。") : (usesSearchResults ? String(localized: "尝试其他名称，或调整筛选条件。") : ""))
+                } actions: {
+                    if allowsImportInCurrentAlbum && !usesSearchResults && !isSelecting {
+                        Menu {
+                            importMenuButtons
+                        } label: {
+                            Label(String(localized: "导入"), systemImage: "plus")
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
                 }
             }
         }
@@ -648,7 +682,7 @@ struct AlbumDetailView: View {
                 selectedItemIDs = [item.id]
                 showingAlbumPicker = true
             })
-            if advancedDataProtectionEnabled {
+            if advancedDataProtectionEnabled && subscriptionManager.currentTier == .fullMember {
                 actions.append(UIAction(title: String(localized: "移入强加密媒体库"), image: UIImage(systemName: "lock.shield")) { _ in
                     viewModel.enableStrongProtection(itemIDs: Set([item.id]))
                 })
@@ -791,9 +825,54 @@ struct AlbumDetailView: View {
         )
     }
 
+    private var allowsImportInCurrentAlbum: Bool {
+        guard !searchesWholeSpace else { return false }
+        let kind = viewModel.album(for: albumID)?.kind
+        return kind != .trash && kind != .archive
+    }
+
+    private var defaultCameraCaptureMode: VaultCameraCaptureMode {
+        viewModel.album(for: albumID)?.kind == .allVideos ? .video : .photo
+    }
+
+    @ViewBuilder
+    private var importMenuButtons: some View {
+        if VaultCameraCaptureSupport.isCameraAvailable {
+            Button {
+                importFlow.beginCameraCapture(initialMode: defaultCameraCaptureMode, viewModel: viewModel)
+            } label: {
+                Label(String(localized: "拍摄"), systemImage: "camera")
+            }
+        }
+        Button {
+            importFlow.beginSystemPhotoImport(
+                deleteOriginalAfterImport: deleteImportedSystemAssetsAfterImport,
+                viewModel: viewModel
+            )
+        } label: {
+            Label(String(localized: "从相册导入"), systemImage: "photo.on.rectangle")
+        }
+        Button {
+            importFlow.showingFileImporter = true
+        } label: {
+            Label(String(localized: "从文件导入"), systemImage: "folder")
+        }
+    }
+
     @ToolbarContentBuilder
     private func topBarToolbar(currentSortOption: AlbumSortOption) -> some ToolbarContent {
         if previewSelection == nil && photoPreviewItemID == nil {
+            if usesToolbarSearchButton && !isSelecting && !isAlbumSearchPresented {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        isAlbumSearchPresented = true
+                    } label: {
+                        Label(String(localized: "在此相册中搜索"), systemImage: "magnifyingglass")
+                    }
+                    .labelStyle(.iconOnly)
+                }
+            }
+
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     if !isSelecting {
@@ -802,19 +881,9 @@ struct AlbumDetailView: View {
                         }
                     }
                     if !searchesWholeSpace {
-                        if !isSelecting {
+                        if !isSelecting && allowsImportInCurrentAlbum {
                             Menu {
-                                Button {
-                                    importFlow.beginSystemPhotoImport(
-                                        deleteOriginalAfterImport: deleteImportedSystemAssetsAfterImport,
-                                        viewModel: viewModel
-                                    )
-                                } label: {
-                                    Label(String(localized: "从相册导入"), systemImage: "photo.on.rectangle")
-                                }
-                                Button { importFlow.showingFileImporter = true } label: {
-                                    Label(String(localized: "从文件导入"), systemImage: "folder")
-                                }
+                                importMenuButtons
                             } label: {
                                 Label(String(localized: "导入"), systemImage: "plus")
                             }
@@ -916,7 +985,7 @@ struct AlbumDetailView: View {
                 }
             }
 
-            if advancedDataProtectionEnabled && albumKind == .secureLibrary {
+            if advancedDataProtectionEnabled && subscriptionManager.currentTier == .fullMember && albumKind == .secureLibrary {
                 selectionDivider
                 selectionActionButton(
                     title: String(localized: "移出强加密"),
@@ -927,6 +996,7 @@ struct AlbumDetailView: View {
                     requestRemoveFromStrongProtection(for: selectedItemIDs)
                 }
             } else if advancedDataProtectionEnabled,
+                      subscriptionManager.currentTier == .fullMember,
                       albumKind != .trash,
                       albumKind != .archive,
                       albumKind?.isSecure != true {
@@ -961,6 +1031,7 @@ struct AlbumDetailView: View {
 
     private func enterSelectionMode() {
         searchFocused = false
+        isAlbumSearchPresented = false
         previewSelection = nil
         photoPreviewItemID = nil
         detailItemID = nil
@@ -970,6 +1041,7 @@ struct AlbumDetailView: View {
 
     private func enterSelectionMode(selecting itemID: UUID) {
         searchFocused = false
+        isAlbumSearchPresented = false
         previewSelection = nil
         photoPreviewItemID = nil
         detailItemID = nil

@@ -60,6 +60,12 @@ private struct LibraryTabContent: View {
                 MembershipCenterView(isPresentedAsSheet: true)
             }
         }
+        .onAppear {
+            consumePendingQuickEntryMembershipUpsellIfNeeded()
+        }
+        .onChange(of: session.pendingQuickEntryMembershipUpsell) { _, _ in
+            consumePendingQuickEntryMembershipUpsellIfNeeded()
+        }
         .alert(String(localized: "锁定相册"), isPresented: $showingLockHint) {
             Button(String(localized: "确认并锁定")) {
                 lockButtonHintShown = true
@@ -206,6 +212,11 @@ private struct LibraryTabContent: View {
     private func triggerLock() {
         session.registerInteraction()
         session.lock()
+    }
+
+    private func consumePendingQuickEntryMembershipUpsellIfNeeded() {
+        guard session.consumePendingQuickEntryMembershipUpsell() else { return }
+        viewModel.presentMembershipUpsell()
     }
 }
 

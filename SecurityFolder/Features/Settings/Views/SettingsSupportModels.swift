@@ -3,7 +3,11 @@ import Foundation
 enum SettingsSidebarDestination: String, Identifiable {
     case membership
     case preferences
+    #if !targetEnvironment(macCatalyst)
+    case appIcon
+    #endif
     case privacy
+    case widgets
     case backupFiles
     case duplicates
     case guide

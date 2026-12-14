@@ -4,11 +4,18 @@ import UIKit
 struct AppRootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var session: AppSessionViewModel
+    @ObservedObject private var subscriptionManager = SubscriptionManager.shared
 
     @AppStorage(AppSettingsKey.appTheme)
     private var appTheme = ThemeOption.system.rawValue
     @AppStorage(AppSettingsKey.screenPrivacyProtectionEnabled)
     private var lockAfterScreenshotEnabled = AppSettingsKey.defaultScreenPrivacyProtectionEnabled
+    #if !targetEnvironment(macCatalyst)
+    @AppStorage(AppSettingsKey.cameraDisguiseEnabled)
+    private var cameraDisguiseEnabled = AppSettingsKey.defaultCameraDisguiseEnabled
+    @AppStorage(AppSettingsKey.lockOnFlipFaceDownEnabled)
+    private var lockOnFlipFaceDownEnabled = AppSettingsKey.defaultLockOnFlipFaceDownEnabled
+    #endif
 
     var body: some View {
         rootContent
@@ -34,6 +41,9 @@ struct AppRootView: View {
                 StoreKitManager.shared.activate()
             }
         }
+        .onOpenURL { url in
+            session.handleQuickEntry(url: url)
+        }
         .task {
             StoreKitManager.shared.activate()
         }
@@ -46,6 +56,10 @@ struct AppRootView: View {
             guard lockAfterScreenshotEnabled else { return }
             session.lock(withMessage: String(localized: "检测到截屏，应用已锁定。"))
         }
+        #if !targetEnvironment(macCatalyst)
+        .modifier(RootDeviceHingeSessionObserver(session: session))
+        .modifier(FlipToLockSessionObserver(session: session, isEnabled: lockOnFlipFaceDownEnabled))
+        #endif
         #if targetEnvironment(macCatalyst)
         .sheet(isPresented: macUnlockPresentationBinding) {
             UnlockView(session: session)
@@ -74,6 +88,11 @@ struct AppRootView: View {
         if session.isUnlocked, let activeSpace = session.activeSpace {
             LibraryTabView(space: activeSpace, session: session)
                 .id(activeSpace)
+        } else if !session.shouldRunPrimaryOnboarding,
+                  subscriptionManager.currentTier == .fullMember,
+                  ((cameraDisguiseEnabled && !session.bypassCameraDisguiseForCurrentUnlock)
+                    || session.forceCameraDisguiseForCurrentLock) {
+            DisguiseCameraView(session: session)
         } else {
             UnlockView(session: session)
         }
@@ -221,3 +240,67 @@ private final class InteractionCaptureUIView: UIView, UIGestureRecognizerDelegat
         true
     }
 }
+
+#if !targetEnvironment(macCatalyst)
+private struct RootDeviceHingeSessionObserver: ViewModifier {
+    @ObservedObject var session: AppSessionViewModel
+
+    func body(content: Content) -> some View {
+        if #available(iOS 27.1, *) {
+            content.onHingeChange { _, context in
+                guard let hinge = context.hinge else {
+                    session.handleDeviceHingeUpdate(posture: nil)
+                    return
+                }
+                let posture: DuoHingePosture = hinge.status == .closed ? .closed : .open
+                session.handleDeviceHingeUpdate(posture: posture)
+            }
+        } else {
+            content
+        }
+    }
+}
+
+private struct FlipToLockSessionObserver: ViewModifier {
+    @ObservedObject var session: AppSessionViewModel
+    let isEnabled: Bool
+    @State private var isGeneratingOrientation = false
+
+    private var shouldMonitor: Bool {
+        isEnabled && session.isSceneActive && session.isUnlocked
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                updateMonitoring(active: shouldMonitor)
+            }
+            .onChange(of: shouldMonitor) { _, active in
+                updateMonitoring(active: active)
+            }
+            .onDisappear {
+                updateMonitoring(active: false)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: UIDevice.orientationDidChangeNotification)) { _ in
+                guard shouldMonitor else { return }
+                let orientation = UIDevice.current.orientation
+                guard orientation != .unknown else { return }
+                session.handleDeviceFaceDownStateChanged(isFaceDown: orientation == .faceDown)
+            }
+    }
+
+    private func updateMonitoring(active: Bool) {
+        if active {
+            if !isGeneratingOrientation {
+                UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+                isGeneratingOrientation = true
+            }
+            let currentOrientation = UIDevice.current.orientation
+            session.syncDeviceFaceDownBaseline(isFaceDown: currentOrientation == .faceDown)
+        } else if isGeneratingOrientation {
+            UIDevice.current.endGeneratingDeviceOrientationNotifications()
+            isGeneratingOrientation = false
+        }
+    }
+}
+#endif

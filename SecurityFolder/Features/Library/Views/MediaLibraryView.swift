@@ -15,6 +15,7 @@ private enum MacSidebarMetrics {
 
 struct MediaLibraryView: View {
     @ObservedObject var viewModel: MediaLibraryViewModel
+    @ObservedObject private var subscriptionManager = SubscriptionManager.shared
     let adaptiveLayoutMode: AdaptiveLayoutMode
     let hasDeviceHinge: Bool
     let sidebarBottomAccessory: AnyView?
@@ -724,7 +725,7 @@ struct MediaLibraryView: View {
             } label: {
                 Label(String(localized: "新建相册"), systemImage: "plus.square.on.square")
             }
-            if advancedDataProtectionEnabled {
+            if advancedDataProtectionEnabled && subscriptionManager.currentTier == .fullMember {
                 Button {
                     newAlbumName = String(localized: "新建强加密相册")
                     showingNewSecureAlbumPrompt = true
@@ -734,6 +735,13 @@ struct MediaLibraryView: View {
             }
         }
         Section(String(localized: "导入")) {
+            if VaultCameraCaptureSupport.isCameraAvailable {
+                Button {
+                    importFlow.beginCameraCapture(initialMode: .photo, viewModel: viewModel)
+                } label: {
+                    Label(String(localized: "拍摄"), systemImage: "camera")
+                }
+            }
             Button {
                 importFlow.beginSystemPhotoImport(
                     deleteOriginalAfterImport: deleteImportedSystemAssetsAfterImport,
@@ -1182,7 +1190,10 @@ struct MediaLibraryView: View {
     }
 
     private var importAlbumID: UUID? {
-        viewModel.mediaAlbums.first?.id ?? viewModel.trashAlbum?.id ?? viewModel.archiveAlbum?.id
+        viewModel.albums.first(where: { $0.kind == .allPhotos })?.id
+            ?? viewModel.mediaAlbums.first?.id
+            ?? viewModel.trashAlbum?.id
+            ?? viewModel.archiveAlbum?.id
     }
 
     private var usesSplitLayout: Bool {

@@ -27,11 +27,13 @@ struct EmergencyWipeService {
         defaults.synchronize()
 
         VaultCryptoService.shared.wipeAllPersistentKeys()
+        CachedMembershipStore.shared.clear()
         AppLockService().clearCoercionPasscodeStorageForEmergencyWipe()
         MediaThumbnailService.shared.clearCache()
         clearDocumentsDirectory()
         clearApplicationSupportBackupDirectories()
         clearTemporaryDirectory()
+        WidgetFacadeStore.wipeAllFacadeData()
         SharedImportStore.shared.wipeAll()
         SecurityFolderApp.wipeLegacyPersistentStoreFiles()
         clearUserDefaults()

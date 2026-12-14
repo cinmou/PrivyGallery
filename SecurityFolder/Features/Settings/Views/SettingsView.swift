@@ -29,10 +29,22 @@ struct SettingsView: View {
 
     @AppStorage(AppSettingsKey.lastBackupRecoveryNotice)
     private var lastBackupRecoveryNotice = ""
+    @AppStorage(AppSettingsKey.backupRestoreGuideShown)
+    private var backupRestoreGuideShown = false
+    #if !targetEnvironment(macCatalyst)
+    @AppStorage(AppSettingsKey.cameraDisguiseEnabled)
+    private var cameraDisguiseEnabled = AppSettingsKey.defaultCameraDisguiseEnabled
+    #endif
+
+    private enum PendingBackupGuideAction {
+        case export
+        case `import`
+    }
 
     // MARK: - 状态属性
     
     @State private var settingsStatusMessage: String?
+    @State private var pendingBackupGuideAction: PendingBackupGuideAction?
     @State private var exportPassword = ""
     @State private var exportPasswordConfirmation = ""
     @State private var showingExportAlert = false
@@ -71,6 +83,9 @@ struct SettingsView: View {
     /// 导入额度不足时，等进度页完全关闭后再打开会员中心，避免 presentation 相撞。
     @State private var shouldOpenMembershipAfterBackupDismissal = false
     @State private var selectedSidebarDestination: SettingsSidebarDestination?
+    #if !targetEnvironment(macCatalyst)
+    @State private var currentAppIcon = AppIconOption.current
+    #endif
 
     init(
         settingsViewModel: SettingsViewModel,
@@ -102,10 +117,22 @@ struct SettingsView: View {
                 }
             }
             .onChange(of: session.activeSpace) { _, _ in
-                if selectedSidebarDestination == .privacy {
+                if selectedSidebarDestination == .privacy || selectedSidebarDestination == .widgets {
                     selectedSidebarDestination = nil
                 }
             }
+            .onChange(of: selectedSidebarDestination) { _, newValue in
+                if newValue == nil {
+                    #if !targetEnvironment(macCatalyst)
+                    currentAppIcon = AppIconOption.current
+                    #endif
+                }
+            }
+            #if !targetEnvironment(macCatalyst)
+            .onChange(of: cameraDisguiseEnabled) { _, _ in
+                currentAppIcon = AppIconOption.current
+            }
+            #endif
             .onReceive(NotificationCenter.default.publisher(for: .settingsShouldResetToRoot)) { _ in
                 // 大屏媒体库右侧嵌入设置时，左侧点相册前先把设置二级页退回根级。
                 selectedSidebarDestination = nil
@@ -113,6 +140,7 @@ struct SettingsView: View {
             .onReceive(NotificationCenter.default.publisher(for: .vaultDidLock)) { _ in
                 activeBackupTask?.cancel()
                 activeBackupTask = nil
+                pendingBackupGuideAction = nil
                 resetExportInputs()
                 resetImportInputs()
                 privacyAuthPassword = ""
@@ -147,6 +175,34 @@ struct SettingsView: View {
                         confirmAuthPrompt(prompt)
                     }
                 )
+            }
+            .alert(
+                String(localized: "备份与恢复说明"),
+                isPresented: Binding(
+                    get: { pendingBackupGuideAction != nil },
+                    set: { isPresented in
+                        if !isPresented {
+                            pendingBackupGuideAction = nil
+                        }
+                    }
+                )
+            ) {
+                Button(String(localized: "继续")) {
+                    let action = pendingBackupGuideAction
+                    pendingBackupGuideAction = nil
+                    DispatchQueue.main.async {
+                        switch action {
+                        case .export:
+                            activeAuthPrompt = .export
+                        case .import:
+                            showingImportPicker = true
+                        case nil:
+                            break
+                        }
+                    }
+                }
+            } message: {
+                Text(String(localized: "导出会生成独立密码加密的 .vault 备份文件，并存入“当前备份文件”；卸载应用前请先分享保存到外部。恢复会将备份内容合并到当前空间。"))
             }
             .alert(String(localized: "设置导出密码"), isPresented: $showingExportAlert) {
                 SecureField(String(localized: "输入导出密码"), text: $exportPassword)
@@ -223,6 +279,9 @@ struct SettingsView: View {
             }
             .onAppear {
                 consumeBackupRecoveryNoticeIfNeeded()
+                #if !targetEnvironment(macCatalyst)
+                currentAppIcon = AppIconOption.current
+                #endif
             }
             .onChange(of: deleteImportedSystemAssetsAfterImport) { oldValue, newValue in
                 guard newValue, !oldValue else { return }
@@ -263,6 +322,8 @@ struct SettingsView: View {
             MacSettingsSection {
                 privacySettingsRow
                 Divider()
+                widgetFacadeSettingsRow
+                Divider()
                 duplicateMediaRow
             }
 
@@ -270,12 +331,8 @@ struct SettingsView: View {
                 exportingVault: exportingVault,
                 importingVault: importingVault,
                 backupFooterText: backupFooterText,
-                onExport: {
-                    activeAuthPrompt = .export
-                },
-                onImport: {
-                    showingImportPicker = true
-                },
+                onExport: handleExportTap,
+                onImport: handleImportTap,
                 onOpenBackupFiles: {
                     selectedSidebarDestination = .backupFiles
                 }
@@ -330,11 +387,16 @@ struct SettingsView: View {
                 trashRetentionOptions: settingsViewModel.trashRetentionOptions,
                 autoLockTimeoutOptions: settingsViewModel.autoLockTimeoutOptions,
                 autoLockFooterText: autoLockFooterText,
-                autoLockTitle: settingsViewModel.autoLockTitle(for:)
+                autoLockTitle: settingsViewModel.autoLockTitle(for:),
+                currentAppIconTitle: cameraDisguiseEnabled ? String(localized: "相机") : currentAppIcon.title,
+                onOpenAppIconSettings: {
+                    selectedSidebarDestination = .appIcon
+                }
             )
 
             Section {
                 privacySettingsRow
+                widgetFacadeSettingsRow
             }
 
             Section {
@@ -345,12 +407,8 @@ struct SettingsView: View {
                 exportingVault: exportingVault,
                 importingVault: importingVault,
                 backupFooterText: backupFooterText,
-                onExport: {
-                    activeAuthPrompt = .export
-                },
-                onImport: {
-                    showingImportPicker = true
-                },
+                onExport: handleExportTap,
+                onImport: handleImportTap,
                 onOpenBackupFiles: {
                     selectedSidebarDestination = .backupFiles
                 }
@@ -410,7 +468,11 @@ struct SettingsView: View {
                 trashRetentionOptions: settingsViewModel.trashRetentionOptions,
                 autoLockTimeoutOptions: settingsViewModel.autoLockTimeoutOptions,
                 autoLockFooterText: autoLockFooterText,
-                autoLockTitle: settingsViewModel.autoLockTitle(for:)
+                autoLockTitle: settingsViewModel.autoLockTitle(for:),
+                currentAppIconTitle: cameraDisguiseEnabled ? String(localized: "相机") : currentAppIcon.title,
+                onOpenAppIconSettings: {
+                    selectedSidebarDestination = .appIcon
+                }
             )
         }
         .listStyle(.insetGrouped)
@@ -427,10 +489,17 @@ struct SettingsView: View {
             MembershipCenterView()
         case .preferences:
             settingsPreferencesDetailView
+        #if !targetEnvironment(macCatalyst)
+        case .appIcon:
+            AppIconSettingsView { option in
+                currentAppIcon = option
+            }
+        #endif
         case .privacy:
             PrivacySecuritySettingsView(
                 session: session,
                 controls: SettingsPrivacySectionView(
+                    hasDeviceHinge: session.hasDeviceHinge,
                     lockAfterScreenshotEnabled: $lockAfterScreenshotEnabled,
                     deleteImportedSystemAssetsAfterImport: $deleteImportedSystemAssetsAfterImport,
                     advancedProtectionBinding: advancedProtectionBinding,
@@ -439,6 +508,8 @@ struct SettingsView: View {
                     advancedProtectionFooterText: advancedProtectionFooterText
                 )
             )
+        case .widgets:
+            WidgetFacadeSettingsView(session: session, library: library)
         case .backupFiles:
             StoredVaultBackupFilesView()
         case .duplicates:
@@ -467,15 +538,44 @@ struct SettingsView: View {
         }
     }
 
+    private var widgetFacadeSettingsRow: some View {
+        let isProMember = subscriptionManager.currentTier == .fullMember
+        return settingsNavigationRow(
+            String(localized: "桌面小组件"),
+            titleStyle: isProMember ? .primary : .secondary
+        ) {
+            selectedSidebarDestination = isProMember ? .widgets : .membership
+        }
+    }
+
+    private func handleExportTap() {
+        if !backupRestoreGuideShown {
+            backupRestoreGuideShown = true
+            pendingBackupGuideAction = .export
+        } else {
+            activeAuthPrompt = .export
+        }
+    }
+
+    private func handleImportTap() {
+        if !backupRestoreGuideShown {
+            backupRestoreGuideShown = true
+            pendingBackupGuideAction = .import
+        } else {
+            showingImportPicker = true
+        }
+    }
+
     private func settingsNavigationRow(
         _ title: String,
         trailingText: String? = nil,
+        titleStyle: HierarchicalShapeStyle = .primary,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Text(title)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(titleStyle)
 
                 Spacer()
 
@@ -587,9 +687,12 @@ struct SettingsView: View {
         updateBackupProgress(VaultTransferProgress(phase: .scanning, message: String(localized: "正在准备导出"), fractionCompleted: 0))
 
         let backgroundTaskID = beginBackupBackgroundTask(named: "PrivyGallery.VaultExport")
+        let flipLockSuppressionToken = UUID()
+        session.setFlipLockSuppressed(true, token: flipLockSuppressionToken)
         activeBackupTask = Task {
             defer {
                 Task { @MainActor in
+                    session.setFlipLockSuppressed(false, token: flipLockSuppressionToken)
                     endBackupBackgroundTask(backgroundTaskID)
                 }
             }
@@ -694,9 +797,12 @@ struct SettingsView: View {
         updateBackupProgress(VaultTransferProgress(phase: .reading, message: String(localized: "正在打开备份文件"), fractionCompleted: 0))
 
         let backgroundTaskID = beginBackupBackgroundTask(named: "PrivyGallery.VaultImport")
+        let flipLockSuppressionToken = UUID()
+        session.setFlipLockSuppressed(true, token: flipLockSuppressionToken)
         activeBackupTask = Task {
             defer {
                 Task { @MainActor in
+                    session.setFlipLockSuppressed(false, token: flipLockSuppressionToken)
                     endBackupBackgroundTask(backgroundTaskID)
                 }
             }

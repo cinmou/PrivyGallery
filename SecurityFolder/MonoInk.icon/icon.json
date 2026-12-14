@@ -1,0 +1,46 @@
+{
+  "fill" : {
+    "linear-gradient" : [
+      "extended-srgb:0.95686,0.94510,0.91373,1.00000",
+      "extended-gray:1.00000,1.00000"
+    ]
+  },
+  "groups" : [
+    {
+      "layers" : [
+        {
+          "glass" : true,
+          "image-name-specializations" : [
+            {
+              "value" : "ink-print.svg"
+            },
+            {
+              "appearance" : "dark",
+              "value" : "ink-print-dark.svg"
+            },
+            {
+              "appearance" : "tinted",
+              "value" : "ink-print-dark.svg"
+            }
+          ],
+          "name" : "Ink print"
+        }
+      ],
+      "name" : "Ink print",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0
+      },
+      "translucency" : {
+        "enabled" : false,
+        "value" : 0.15
+      }
+    }
+  ],
+  "supported-platforms" : {
+    "circles" : [
+      "watchOS"
+    ],
+    "squares" : "shared"
+  }
+}

@@ -4,7 +4,7 @@ import ImageIO
 import UIKit
 import UniformTypeIdentifiers
 
-struct StoredMediaFile {
+struct StoredMediaFile: Sendable {
     let relativePath: String
     let mediaKind: MediaKind
     let displayName: String
@@ -138,6 +138,76 @@ final class VaultFileStorageService {
         )
     }
 
+    /// 将相机拍摄的静态照片直接从内存加密写入保险箱，不落明文临时文件、不记录定位信息。
+    nonisolated func importCapturedPhotoData(
+        _ data: Data,
+        fileExtension: String,
+        displayName: String,
+        capturedAt: Date,
+        space: VaultSpaceKind
+    ) throws -> StoredMediaFile {
+        guard !data.isEmpty else {
+            throw VaultFileStorageError.unreadableData
+        }
+        let normalizedExt = fileExtension.isEmpty ? "heic" : fileExtension.lowercased()
+        let destinationDirectory = try activeDirectory(for: space)
+        let storedFilename = "\(UUID().uuidString).\(normalizedExt)"
+        let destinationURL = destinationDirectory.appendingPathComponent(storedFilename)
+        let relativePath = relativePath(for: destinationURL)
+
+        try cryptoService.encryptPlaintextData(data, to: destinationURL, space: space)
+        let byteCount = self.byteCount(at: destinationURL)
+        let originalFilename = "\(displayName).\(normalizedExt)"
+
+        return StoredMediaFile(
+            relativePath: relativePath,
+            mediaKind: .photo,
+            displayName: displayName,
+            originalFilename: originalFilename,
+            contentTypeIdentifier: UTType(filenameExtension: normalizedExt)?.identifier ?? UTType.heic.identifier,
+            byteCount: byteCount,
+            originalCapturedAt: capturedAt,
+            locationLatitude: nil,
+            locationLongitude: nil,
+            videoDuration: nil
+        )
+    }
+
+    /// 将相机录制的临时视频直接流式加密写入保险箱，记录拍摄时间与时长，不记录定位信息。
+    nonisolated func importCapturedVideoFile(
+        from sourceURL: URL,
+        displayName: String,
+        capturedAt: Date,
+        space: VaultSpaceKind
+    ) async throws -> StoredMediaFile {
+        let fileExtension = sourceURL.pathExtension.isEmpty ? "mov" : sourceURL.pathExtension.lowercased()
+        let destinationDirectory = try activeDirectory(for: space)
+        let storedFilename = "\(UUID().uuidString).\(fileExtension)"
+        let destinationURL = destinationDirectory.appendingPathComponent(storedFilename)
+        let relativePath = relativePath(for: destinationURL)
+
+        let asset = AVURLAsset(url: sourceURL)
+        let rawDuration = try? await asset.load(.duration).seconds
+        let videoDuration = rawDuration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+
+        try cryptoService.encryptImportedFile(from: sourceURL, to: destinationURL, space: space)
+        let byteCount = self.byteCount(at: destinationURL)
+        let originalFilename = "\(displayName).\(fileExtension)"
+
+        return StoredMediaFile(
+            relativePath: relativePath,
+            mediaKind: .video,
+            displayName: displayName,
+            originalFilename: originalFilename,
+            contentTypeIdentifier: UTType(filenameExtension: fileExtension)?.identifier ?? UTType.quickTimeMovie.identifier,
+            byteCount: byteCount,
+            originalCapturedAt: capturedAt,
+            locationLatitude: nil,
+            locationLongitude: nil,
+            videoDuration: videoDuration
+        )
+    }
+
     nonisolated func duplicateFile(at relativePath: String, space: VaultSpaceKind) throws -> StoredMediaFile {
         let sourceURL = fileURL(for: relativePath)
         let mediaKind = try mediaKind(for: sourceURL)
@@ -203,6 +273,28 @@ final class VaultFileStorageService {
         let url = fileURL(for: relativePath)
         guard fileManager.fileExists(atPath: url.path(percentEncoded: false)) else { return }
         try fileManager.removeItem(at: url)
+    }
+
+    nonisolated func removeSpaceStorageDirectory(for space: VaultSpaceKind) {
+        let directoryURL = spaceDirectory(for: space)
+        if fileManager.fileExists(atPath: directoryURL.path(percentEncoded: false)) {
+            try? fileManager.removeItem(at: directoryURL)
+        }
+    }
+
+    nonisolated func promoteSecondaryStorageDirectoryToPrimary() throws {
+        let primaryURL = spaceDirectory(for: .spaceA)
+        let secondaryURL = spaceDirectory(for: .spaceB)
+
+        if fileManager.fileExists(atPath: primaryURL.path(percentEncoded: false)) {
+            try fileManager.removeItem(at: primaryURL)
+        }
+
+        if fileManager.fileExists(atPath: secondaryURL.path(percentEncoded: false)) {
+            try fileManager.moveItem(at: secondaryURL, to: primaryURL)
+            excludeFromBackup(vaultStorageRootDirectory)
+            excludeFromBackup(primaryURL)
+        }
     }
 
     nonisolated func decryptedTemporaryURL(
@@ -394,6 +486,10 @@ final class VaultFileStorageService {
 
     nonisolated private var documentsDirectory: URL {
         fileManager.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    }
+
+    nonisolated private func spaceDirectory(for space: VaultSpaceKind) -> URL {
+        vaultStorageRootDirectory.appendingPathComponent(directoryName(for: space), isDirectory: true)
     }
 
     nonisolated private func directoryName(for space: VaultSpaceKind) -> String {

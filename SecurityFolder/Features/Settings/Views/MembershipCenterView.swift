@@ -123,11 +123,18 @@ struct MembershipCenterView: View {
                 
                 // MARK: - 权益说明
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(String(localized: "会员说明"))
+                    Text(String(localized: "会员权益"))
                         .font(.headline)
-                    ForEach(subscriptionManager.entitlementSummary, id: \.self) { item in
-                        Text(item)
-                            .foregroundStyle(.primary)
+                    ForEach(subscriptionManager.membershipBenefits) { benefit in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(benefit.title)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.primary)
+                            Text(benefit.subtitle)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -211,6 +218,9 @@ struct MembershipCenterView: View {
         .onAppear {
             startCelebrationAnimation(resetRotation: true)
             subscriptionManager.refreshFromStore()
+            if storeKitManager.products.isEmpty && !storeKitManager.isLoadingProducts {
+                storeKitManager.loadProducts()
+            }
         }
         .onChange(of: subscriptionManager.currentTier) { oldTier, newTier in
             guard oldTier != newTier else { return }

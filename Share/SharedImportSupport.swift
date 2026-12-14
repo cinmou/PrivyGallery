@@ -285,6 +285,63 @@ final class SharedImportStore {
         defaults?.removePersistentDomain(forName: SharedImportConstants.appGroupIdentifier)
     }
 
+    func handleSpaceDeletion(deletedSpace: SharedImportSpace, hasSurvivingSpace: Bool) {
+        guard hasSurvivingSpace else {
+            wipeAll()
+            return
+        }
+
+        _ = withQueueLock {
+            let entries = loadEntriesUnlocked()
+            var remaining: [SharedImportQueueEntry] = []
+            var removed: [SharedImportQueueEntry] = []
+
+            for entry in entries {
+                if entry.spaceRawValue == deletedSpace.rawValue {
+                    removed.append(entry)
+                } else if deletedSpace == .spaceA, entry.spaceRawValue == SharedImportSpace.spaceB.rawValue {
+                    remaining.append(
+                        SharedImportQueueEntry(
+                            id: entry.id,
+                            spaceRawValue: SharedImportSpace.spaceA.rawValue,
+                            relativePath: entry.relativePath,
+                            companionRelativePath: entry.companionRelativePath,
+                            originalFilename: entry.originalFilename,
+                            contentTypeIdentifier: entry.contentTypeIdentifier,
+                            createdAt: entry.createdAt
+                        )
+                    )
+                } else {
+                    remaining.append(entry)
+                }
+            }
+
+            try? saveEntriesUnlocked(remaining)
+
+            for entry in removed {
+                if let url = try? fileURL(for: entry),
+                   fileManager.fileExists(atPath: url.path()) {
+                    try? fileManager.removeItem(at: url)
+                }
+                if let companionURL = try? companionFileURL(for: entry),
+                   fileManager.fileExists(atPath: companionURL.path()) {
+                    try? fileManager.removeItem(at: companionURL)
+                }
+            }
+        }
+
+        var state = appState
+        if deletedSpace == .spaceA {
+            state.spaceACount = state.spaceBCount
+            state.spaceBCount = 0
+            state.isSpaceBConfigured = false
+        } else {
+            state.spaceBCount = 0
+            state.isSpaceBConfigured = false
+        }
+        appState = state
+    }
+
     private var defaults: UserDefaults? {
         UserDefaults(suiteName: SharedImportConstants.appGroupIdentifier)
     }
